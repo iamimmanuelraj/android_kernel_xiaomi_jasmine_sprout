@@ -129,6 +129,6 @@ long compat_arm_syscall(struct pt_regs *regs, int scno)
 	info.si_addr  = (void __user *)instruction_pointer(regs) -
 			 (compat_thumb_mode(regs) ? 2 : 4);
 
-	arm64_notify_die("Oops - bad compat syscall(2)", regs, &info, scno);
+	arm64_notify_die("Oops - bad compat syscall(2)", regs, &info, 0);
 	return 0;
 }
