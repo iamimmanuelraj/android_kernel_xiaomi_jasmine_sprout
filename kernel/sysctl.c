@@ -3161,7 +3161,7 @@ static int do_proc_douintvec_minmax_conv(unsigned long *lvalp,
 		    (param->max && *param->max < val))
 			return -ERANGE;
 
-		*valp = val;
+		WRITE_ONCE(*valp, val);
 	} else {
 		unsigned int val = *valp;
 		*lvalp = (unsigned long) val;
