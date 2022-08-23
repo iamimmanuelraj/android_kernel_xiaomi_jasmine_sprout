@@ -847,7 +847,7 @@ pure_initcall(bpf_jit_charge_init);
 int bpf_jit_charge_modmem(u32 pages)
 {
 	if (atomic_long_add_return(pages, &bpf_jit_current) >
-	    (bpf_jit_limit >> PAGE_SHIFT)) {
+	    (READ_ONCE(bpf_jit_limit) >> PAGE_SHIFT)) {
 		if (!bpf_capable()) {
 			atomic_long_sub(pages, &bpf_jit_current);
 			return -EPERM;
