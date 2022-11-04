@@ -420,6 +420,11 @@ static int sctp_prsctp_prune_unsent(struct sctp_association *asoc,
 				SCTP_SO(&asoc->stream, chk->sinfo.sinfo_stream);
 
 			streamout->ext->abandoned_unsent[SCTP_PR_INDEX(PRIO)]++;
+
+			/* clear out_curr if all frag chunks are pruned */
+			if (asoc->stream.out_curr == streamout &&
+			    list_is_last(&chk->frag_list, &chk->msg->chunks))
+				asoc->stream.out_curr = NULL;
 		}
 
 		msg_len -= SCTP_DATA_SNDSIZE(chk) +
