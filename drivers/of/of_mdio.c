@@ -121,8 +121,10 @@ static int of_mdiobus_register_device(struct mii_bus *mdio,
 	/* All data is now stored in the mdiodev struct; register it. */
 	rc = mdio_device_register(mdiodev);
 	if (rc) {
-		mdio_device_free(mdiodev);
+		mdiodev->dev.of_node = NULL;
+		mdiodev->dev.fwnode = NULL;
 		of_node_put(child);
+		mdio_device_free(mdiodev);
 		return rc;
 	}
 
