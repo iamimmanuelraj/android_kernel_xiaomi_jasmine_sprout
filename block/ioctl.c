@@ -35,6 +35,12 @@ static int blkpg_ioctl(struct block_device *bdev, struct blkpg_ioctl_arg __user 
 		return -EINVAL;
 	switch (a.op) {
 		case BLKPG_ADD_PARTITION:
+			if (p.start < 0 || p.length <= 0 || p.start + p.length < 0)
+				return -EINVAL;
+			/* Check that the partition is aligned to the block size */
+			if (!IS_ALIGNED(p.start | p.length,
+					bdev_logical_block_size(bdev)))
+				return -EINVAL;
 			start = p.start >> 9;
 			length = p.length >> 9;
 			/* check for fit in a hd_struct */
@@ -45,10 +51,6 @@ static int blkpg_ioctl(struct block_device *bdev, struct blkpg_ioctl_arg __user 
 				    || pstart < 0 || plength < 0 || partno > 65535)
 					return -EINVAL;
 			}
-			/* check if partition is aligned to blocksize */
-			if (p.start & (bdev_logical_block_size(bdev) - 1))
-				return -EINVAL;
-
 			mutex_lock(&bdev->bd_mutex);
 
 			/* overlap? */
@@ -97,6 +99,12 @@ static int blkpg_ioctl(struct block_device *bdev, struct blkpg_ioctl_arg __user 
 
 			return 0;
 		case BLKPG_RESIZE_PARTITION:
+			if (p.start < 0 || p.length <= 0 || p.start + p.length < 0)
+				return -EINVAL;
+			/* Check that the partition is aligned to the block size */
+			if (!IS_ALIGNED(p.start | p.length,
+					bdev_logical_block_size(bdev)))
+				return -EINVAL;
 			start = p.start >> 9;
 			/* new length of partition in bytes */
 			length = p.length >> 9;
