@@ -75,6 +75,14 @@ static int z_erofs_fill_inode_lazy(struct inode *inode)
 		goto unmap_done;
 	}
 
+	if (!(EROFS_SB(sb)->available_compr_algs &
+	      (1 << vi->z_algorithmtype[0]))) {
+		erofs_err(sb, "inconsistent algorithmtype %u for nid %llu",
+			  vi->z_algorithmtype[0], vi->nid);
+		err = -EFSCORRUPTED;
+		goto unmap_done;
+	}
+
 	vi->z_logical_clusterbits = LOG_BLOCK_SIZE + (h->h_clusterbits & 7);
 	if (!erofs_sb_has_big_pcluster(EROFS_SB(sb)) &&
 	    vi->z_advise & (Z_EROFS_ADVISE_BIG_PCLUSTER_1 |
