@@ -1828,6 +1828,9 @@ static int tcp_zerocopy_receive(struct sock *sk,
 		}
 		if (frags->size != PAGE_SIZE || frags->page_offset)
 			break;
+		if (PageCompound(skb_frag_page(frags)) ||
+		    skb_frag_page(frags)->mapping)
+			break;
 		ret = vm_insert_page(vma, address + length,
 				     skb_frag_page(frags));
 		if (ret)
