@@ -2346,6 +2346,7 @@ static int f2fs_ioc_shutdown(struct file *filp, unsigned long arg)
 	struct super_block *sb = sbi->sb;
 	__u32 in;
 	int ret = 0;
+	bool need_drop = false;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
@@ -2365,6 +2366,7 @@ static int f2fs_ioc_shutdown(struct file *filp, unsigned long arg)
 			}
 			return ret;
 		}
+		need_drop = true;
 	}
 
 	switch (in) {
@@ -2415,15 +2417,30 @@ static int f2fs_ioc_shutdown(struct file *filp, unsigned long arg)
 		goto out;
 	}
 
+	/*
+	 * Drop write access first: freeze_super() takes s_umount and then
+	 * waits for writers, so holding write access while waiting for
+	 * s_umount below could deadlock against a freeze.
+	 */
+	if (in != F2FS_GOING_DOWN_FULLSYNC) {
+		mnt_drop_write_file(filp);
+		need_drop = false;
+	}
+
+	/* grab sb->s_umount to avoid racing w/ remount() */
+	down_read(&sbi->sb->s_umount);
+
 	f2fs_stop_gc_thread(sbi);
 	f2fs_stop_discard_thread(sbi);
 
 	f2fs_drop_discard_cmd(sbi);
 	clear_opt(sbi, DISCARD);
 
+	up_read(&sbi->sb->s_umount);
+
 	f2fs_update_time(sbi, REQ_TIME);
 out:
-	if (in != F2FS_GOING_DOWN_FULLSYNC)
+	if (need_drop)
 		mnt_drop_write_file(filp);
 
 	trace_f2fs_shutdown(sbi, in, ret);
