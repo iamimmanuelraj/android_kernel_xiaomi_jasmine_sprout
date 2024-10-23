@@ -2494,7 +2494,7 @@ static int do_setlink(const struct sk_buff *skb,
 	if (tb[IFLA_GSO_MAX_SIZE]) {
 		u32 max_size = nla_get_u32(tb[IFLA_GSO_MAX_SIZE]);
 
-		if (max_size > GSO_MAX_SIZE) {
+		if (max_size > GSO_MAX_SIZE || max_size < MAX_TCP_HEADER + 1) {
 			err = -EINVAL;
 			goto errout;
 		}
@@ -2904,6 +2904,12 @@ struct net_device *rtnl_create_link(struct net *net, const char *ifname,
 
 	if (num_rx_queues < 1 || num_rx_queues > 4096) {
 		NL_SET_ERR_MSG(extack, "Invalid number of receive queues");
+		return ERR_PTR(-EINVAL);
+	}
+
+	if (tb[IFLA_GSO_MAX_SIZE] &&
+	    nla_get_u32(tb[IFLA_GSO_MAX_SIZE]) < MAX_TCP_HEADER + 1) {
+		NL_SET_ERR_MSG(extack, "Invalid GSO max size");
 		return ERR_PTR(-EINVAL);
 	}
 
