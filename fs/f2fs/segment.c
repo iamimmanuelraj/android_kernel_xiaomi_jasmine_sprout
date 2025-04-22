@@ -2554,15 +2554,22 @@ skip_left:
 	}
 got_it:
 	/* set it as dirty segment in free segmap */
-	f2fs_bug_on(sbi, test_bit(segno, free_i->free_segmap));
+	if (test_bit(segno, free_i->free_segmap)) {
+		ret = -EFSCORRUPTED;
+		goto out_unlock;
+	}
 	__set_inuse(sbi, segno);
 	*newseg = segno;
 out_unlock:
 	spin_unlock(&free_i->segmap_lock);
 
-	if (ret) {
+	if (ret == -ENOSPC) {
 		f2fs_stop_checkpoint(sbi, false, STOP_CP_REASON_FLUSH_FAIL);
 		f2fs_bug_on(sbi, 1);
+	} else if (ret == -EFSCORRUPTED) {
+		/* may sleep, so not under segmap_lock */
+		f2fs_stop_checkpoint(sbi, false,
+				STOP_CP_REASON_CORRUPTED_FREE_BITMAP);
 	}
 	return ret;
 }
