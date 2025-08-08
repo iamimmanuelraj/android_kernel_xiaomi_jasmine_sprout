@@ -3547,7 +3547,9 @@ void dwc3_stop_active_transfer(struct dwc3 *dwc, u32 epnum, bool force,
 	cmd |= DWC3_DEPCMD_PARAM(dep->resource_index);
 	memset(&params, 0, sizeof(params));
 	ret = dwc3_send_gadget_ep_cmd(dep, cmd, &params);
-	WARN_ON_ONCE(ret);
+	if (ret)
+		dev_err_ratelimited(dwc->dev,
+				"end transfer failed: %d\n", ret);
 	dep->resource_index = 0;
 
 	if (dwc3_is_usb31(dwc) || dwc->revision < DWC3_REVISION_310A) {
@@ -3580,7 +3582,9 @@ int dwc3_stop_active_transfer_noioc(struct dwc3 *dwc, u32 epnum, bool force)
 	cmd |= DWC3_DEPCMD_PARAM(dep->resource_index);
 	memset(&params, 0, sizeof(params));
 	ret = dwc3_send_gadget_ep_cmd(dep, cmd, &params);
-	WARN_ON_ONCE(ret);
+	if (ret)
+		dev_err_ratelimited(dwc->dev,
+				"end transfer failed: %d\n", ret);
 	dep->resource_index = 0;
 
 	dbg_log_string("%s(%d): endxfer ret:%d)",
@@ -3612,7 +3616,9 @@ static void dwc3_clear_stall_all_ep(struct dwc3 *dwc)
 
 		ret = dwc3_send_clear_stall_ep_cmd(dep);
 		dbg_event(dep->number, "ECLRSTALL", ret);
-		WARN_ON_ONCE(ret);
+		if (ret)
+			dev_err_ratelimited(dwc->dev,
+				"failed to clear STALL on %s\n", dep->name);
 	}
 }
 
