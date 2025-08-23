@@ -53,6 +53,14 @@ enum {
 	IS_PREALLOC,		/* nat entry is preallocated */
 };
 
+/* node type for the node footer sanity check, numbered as upstream */
+enum node_type {
+	NODE_TYPE_REGULAR,
+	NODE_TYPE_INODE,
+	NODE_TYPE_XATTR,
+	NODE_TYPE_NON_INODE,
+};
+
 /*
  * For node information
  */
