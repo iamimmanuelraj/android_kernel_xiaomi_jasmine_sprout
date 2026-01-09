@@ -1770,8 +1770,18 @@ static int regulator_resolve_supply(struct regulator_dev *rdev)
 	if (rdev->use_count) {
 		ret = regulator_enable(rdev->supply);
 		if (ret < 0) {
-			_regulator_put(rdev->supply);
+			struct regulator *supply;
+
+			regulator_lock(rdev);
+			regulator_lock_nested(rdev->supply->rdev, 1);
+
+			supply = rdev->supply;
 			rdev->supply = NULL;
+
+			regulator_unlock(supply->rdev);
+			regulator_unlock(rdev);
+
+			regulator_put(supply);
 			goto out;
 		}
 	}
