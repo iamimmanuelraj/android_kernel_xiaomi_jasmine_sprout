@@ -236,6 +236,7 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 	unsigned int family = AF_UNSPEC;
 	int decaps = 0;
 	int async = 0;
+	struct net_device *held_dev = NULL;
 	bool xfrm_gro = false;
 	bool crypto_done = false;
 	struct xfrm_offload *xo = xfrm_offload(skb);
@@ -261,6 +262,12 @@ int xfrm_input(struct sk_buff *skb, int nexthdr, __be32 spi, int encap_type)
 		/* An encap_type of -1 indicates async resumption. */
 		if (encap_type == -1) {
 			async = 1;
+			/* Keep the device reference taken before the async
+			 * crypto call until skb->dev is no longer used here;
+			 * xfrm_rcv_cb() may switch skb->dev (xfrm interfaces),
+			 * so remember which device holds the reference.
+			 */
+			held_dev = skb->dev;
 			seq = XFRM_SKB_CB(skb)->seq.input.low;
 			goto resume;
 		}
@@ -407,10 +414,13 @@ lock:
 		else
 			nexthdr = x->type->input(x, skb);
 
-		if (nexthdr == -EINPROGRESS)
+		if (nexthdr == -EINPROGRESS) {
+			if (held_dev)
+				dev_put(held_dev);
 			return 0;
-resume:
+		}
 		dev_put(skb->dev);
+resume:
 
 		spin_lock(&x->lock);
 		if (nexthdr < 0) {
@@ -490,6 +500,8 @@ resume:
 			skb->sp->olen = 0;
 		skb_dst_drop(skb);
 		gro_cells_receive(&gro_cells, skb);
+		if (held_dev)
+			dev_put(held_dev);
 		return 0;
 	} else {
 		xo = xfrm_offload(skb);
@@ -502,9 +514,10 @@ resume:
 				skb->sp->olen = 0;
 			skb_dst_drop(skb);
 			gro_cells_receive(&gro_cells, skb);
-			return err;
 		}
 
+		if (held_dev)
+			dev_put(held_dev);
 		return err;
 	}
 
@@ -513,6 +526,8 @@ drop_unlock:
 drop:
 	xfrm_rcv_cb(skb, family, xfrm_proto, -1);
 	kfree_skb(skb);
+	if (held_dev)
+		dev_put(held_dev);
 	return 0;
 }
 EXPORT_SYMBOL(xfrm_input);
