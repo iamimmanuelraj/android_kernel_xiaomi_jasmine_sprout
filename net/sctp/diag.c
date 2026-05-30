@@ -281,17 +281,26 @@ static int sctp_tsp_dump_one(struct sctp_transport *tsp, void *p)
 	if (err)
 		goto out;
 
-	err = -ENOMEM;
-	rep = nlmsg_new(inet_assoc_attr_size(assoc), GFP_KERNEL);
-	if (!rep)
-		goto out;
-
 	lock_sock(sk);
 	if (sk != assoc->base.sk) {
 		release_sock(sk);
 		sk = assoc->base.sk;
 		lock_sock(sk);
 	}
+
+	if (assoc->base.dead) {
+		err = -ESTALE;
+		release_sock(sk);
+		goto out;
+	}
+
+	rep = nlmsg_new(inet_assoc_attr_size(assoc), GFP_KERNEL);
+	if (!rep) {
+		err = -ENOMEM;
+		release_sock(sk);
+		goto out;
+	}
+
 	err = inet_sctp_diag_fill(sk, assoc, rep, req,
 				  sk_user_ns(NETLINK_CB(in_skb).sk),
 				  NETLINK_CB(in_skb).portid,
