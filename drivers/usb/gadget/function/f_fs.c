@@ -19,6 +19,7 @@
 #include <linux/export.h>
 #include <linux/hid.h>
 #include <linux/module.h>
+#include <linux/sched/mm.h>
 #include <linux/sched/signal.h>
 #include <linux/uio.h>
 #include <asm/unaligned.h>
@@ -824,14 +825,21 @@ static void ffs_user_copy_worker(struct work_struct *work)
 	ffs_log("enter: ret %d for %s", ret, io_data->read ? "read" : "write");
 
 	if (io_data->read && ret > 0) {
-		mm_segment_t oldfs = get_fs();
+		if (mmget_not_zero(io_data->mm)) {
+			mm_segment_t oldfs = get_fs();
 
-		set_fs(USER_DS);
-		use_mm(io_data->mm);
-		ret = ffs_copy_to_iter(io_data->buf, ret, &io_data->data);
-		unuse_mm(io_data->mm);
-		set_fs(oldfs);
+			set_fs(USER_DS);
+			use_mm(io_data->mm);
+			ret = ffs_copy_to_iter(io_data->buf, ret, &io_data->data);
+			unuse_mm(io_data->mm);
+			set_fs(oldfs);
+			mmput(io_data->mm);
+		} else {
+			ret = -EFAULT;
+		}
 	}
+	/* only AIO requests get here, all of them hold an mm reference */
+	mmdrop(io_data->mm);
 
 	io_data->kiocb->ki_complete(io_data->kiocb, ret, ret);
 
@@ -1261,14 +1269,17 @@ static ssize_t ffs_epfile_write_iter(struct kiocb *kiocb, struct iov_iter *from)
 
 	kiocb->private = p;
 
-	if (p->aio)
+	if (p->aio) {
+		mmgrab(p->mm);
 		kiocb_set_cancel_fn(kiocb, ffs_aio_cancel);
+	}
 
 	res = ffs_epfile_io(kiocb->ki_filp, p);
 	if (res == -EIOCBQUEUED)
 		return res;
 	if (p->aio) {
 		kiocb->ki_complete(kiocb, res, 0);
+		mmdrop(p->mm);
 		kfree(p);
 		return -EIOCBQUEUED;
 	} else {
@@ -1317,8 +1328,10 @@ static ssize_t ffs_epfile_read_iter(struct kiocb *kiocb, struct iov_iter *to)
 
 	kiocb->private = p;
 
-	if (p->aio)
+	if (p->aio) {
+		mmgrab(p->mm);
 		kiocb_set_cancel_fn(kiocb, ffs_aio_cancel);
+	}
 
 	res = ffs_epfile_io(kiocb->ki_filp, p);
 	if (res == -EIOCBQUEUED)
@@ -1326,6 +1339,7 @@ static ssize_t ffs_epfile_read_iter(struct kiocb *kiocb, struct iov_iter *to)
 
 	if (p->aio) {
 		kiocb->ki_complete(kiocb, res, 0);
+		mmdrop(p->mm);
 		kfree(p->to_free);
 		kfree(p);
 		return -EIOCBQUEUED;
