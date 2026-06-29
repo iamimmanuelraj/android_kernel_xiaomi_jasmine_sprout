@@ -702,6 +702,12 @@ static void sctp_free_addr_wq(struct net *net)
 	struct sctp_sockaddr_entry *addrw;
 	struct sctp_sockaddr_entry *temp;
 
+	/* Wait for a running sctp_addr_wq_timeout_handler() before the
+	 * entries are freed.  4.19 has no timer_shutdown_sync(), so keep the
+	 * del_timer() under the lock below for a re-arm in between.
+	 */
+	del_timer_sync(&net->sctp.addr_wq_timer);
+
 	spin_lock_bh(&net->sctp.addr_wq_lock);
 	del_timer(&net->sctp.addr_wq_timer);
 	list_for_each_entry_safe(addrw, temp, &net->sctp.addr_waitq, list) {
