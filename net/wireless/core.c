@@ -1338,6 +1338,13 @@ static int cfg80211_netdev_notifier_call(struct notifier_block *nb,
 		 * !list_empty() to avoid double-cleanup.
 		 */
 		synchronize_rcu();
+		/*
+		 * A NETLINK_URELEASE notifier that found this wdev on the list
+		 * before list_del_rcu() may have queued the autodisconnect work
+		 * after the flush above; now that no RCU reader can find the
+		 * wdev any more, make sure that work is gone too.
+		 */
+		cancel_work_sync(&wdev->disconnect_wk);
 		INIT_LIST_HEAD(&wdev->list);
 		/*
 		 * Ensure that all events have been processed and
