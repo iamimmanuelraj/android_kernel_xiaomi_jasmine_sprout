@@ -756,8 +756,26 @@ static void sd_config_discard(struct scsi_disk *sdkp, unsigned int mode)
 	blk_queue_flag_set(QUEUE_FLAG_DISCARD, q);
 }
 
+/*
+ * Free the special payload page of a discard/write same command whose
+ * scsi_init_io() failed: the request is not marked RQF_DONTPREP then, so
+ * ->uninit_command() is never called for it and a requeue would allocate
+ * a new page on top of the old one.
+ */
+static void sd_free_special_payload(struct scsi_cmnd *cmd)
+{
+	struct request *rq = cmd->request;
+
+	if (!(rq->rq_flags & RQF_SPECIAL_PAYLOAD))
+		return;
+
+	mempool_free(rq->special_vec.bv_page, sd_page_pool);
+	rq->rq_flags &= ~RQF_SPECIAL_PAYLOAD;
+}
+
 static int sd_setup_unmap_cmnd(struct scsi_cmnd *cmd)
 {
+	int ret;
 	struct scsi_device *sdp = cmd->device;
 	struct request *rq = cmd->request;
 	u64 sector = blk_rq_pos(rq) >> (ilog2(sdp->sector_size) - 9);
@@ -788,11 +806,15 @@ static int sd_setup_unmap_cmnd(struct scsi_cmnd *cmd)
 	rq->timeout = SD_TIMEOUT;
 	scsi_req(rq)->resid_len = data_len;
 
-	return scsi_init_io(cmd);
+	ret = scsi_init_io(cmd);
+	if (ret != BLKPREP_OK)
+		sd_free_special_payload(cmd);
+	return ret;
 }
 
 static int sd_setup_write_same16_cmnd(struct scsi_cmnd *cmd, bool unmap)
 {
+	int ret;
 	struct scsi_device *sdp = cmd->device;
 	struct request *rq = cmd->request;
 	u64 sector = blk_rq_pos(rq) >> (ilog2(sdp->sector_size) - 9);
@@ -819,11 +841,15 @@ static int sd_setup_write_same16_cmnd(struct scsi_cmnd *cmd, bool unmap)
 	rq->timeout = unmap ? SD_TIMEOUT : SD_WRITE_SAME_TIMEOUT;
 	scsi_req(rq)->resid_len = data_len;
 
-	return scsi_init_io(cmd);
+	ret = scsi_init_io(cmd);
+	if (ret != BLKPREP_OK)
+		sd_free_special_payload(cmd);
+	return ret;
 }
 
 static int sd_setup_write_same10_cmnd(struct scsi_cmnd *cmd, bool unmap)
 {
+	int ret;
 	struct scsi_device *sdp = cmd->device;
 	struct request *rq = cmd->request;
 	u64 sector = blk_rq_pos(rq) >> (ilog2(sdp->sector_size) - 9);
@@ -850,7 +876,10 @@ static int sd_setup_write_same10_cmnd(struct scsi_cmnd *cmd, bool unmap)
 	rq->timeout = unmap ? SD_TIMEOUT : SD_WRITE_SAME_TIMEOUT;
 	scsi_req(rq)->resid_len = data_len;
 
-	return scsi_init_io(cmd);
+	ret = scsi_init_io(cmd);
+	if (ret != BLKPREP_OK)
+		sd_free_special_payload(cmd);
+	return ret;
 }
 
 static int sd_setup_write_zeroes_cmnd(struct scsi_cmnd *cmd)
