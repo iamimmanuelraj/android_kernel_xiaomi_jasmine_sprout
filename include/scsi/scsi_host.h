@@ -651,8 +651,8 @@ struct Scsi_Host {
 	/* Asynchronous scan in progress */
 	unsigned async_scan:1;
 
-	/* Don't resume host in EH */
-	unsigned eh_noresume:1;
+	/* Don't resume host in EH (not a bitfield: written without host_lock) */
+	bool eh_noresume;
 
 	/* The controller does not support WRITE SAME */
 	unsigned no_write_same:1;
