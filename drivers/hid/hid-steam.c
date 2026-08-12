@@ -530,6 +530,8 @@ static void steam_battery_unregister(struct steam_device *steam)
 	power_supply_unregister(battery);
 }
 
+static void steam_unregister(struct steam_device *steam);
+
 static int steam_register(struct steam_device *steam)
 {
 	int ret;
@@ -575,6 +577,13 @@ static int steam_register(struct steam_device *steam)
 		ret = steam_input_register(steam);
 	else
 		ret = 0;
+
+	/*
+	 * Do not leave the battery and the steam_devices entry behind
+	 * when registration fails: the caller may free the steam object.
+	 */
+	if (ret)
+		steam_unregister(steam);
 
 	return ret;
 }
