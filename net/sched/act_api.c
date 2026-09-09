@@ -655,11 +655,10 @@ int tcf_action_destroy(struct tc_action *actions[], int bind)
 		a = actions[i];
 		actions[i] = NULL;
 		ops = a->ops;
-		ret = __tcf_idr_release(a, bind, true);
+		/* Drop our reference even if the action is still bound to a filter. */
+		ret = __tcf_idr_release(a, bind, false);
 		if (ret == ACT_P_DELETED)
 			module_put(ops->owner);
-		else if (ret < 0)
-			return ret;
 	}
 	return ret;
 }
