@@ -27,6 +27,11 @@
 /* Keep error state on tunnel for 30 sec */
 #define IPTUNNEL_ERR_TIMEO	(30*HZ)
 
+/* Recursion limit used to bound nested IP-in-IP GSO segmentation
+ * (same value as upstream IP_TUNNEL_RECURSION_LIMIT).
+ */
+#define IP_TUNNEL_RECURSION_LIMIT	5
+
 /* Used to memset ip_tunnel padding. */
 #define IP_TUNNEL_KEY_SIZE	offsetofend(struct ip_tunnel_key, tp_dst)
 
