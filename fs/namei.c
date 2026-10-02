@@ -1855,6 +1855,31 @@ static int pick_link(struct nameidata *nd, struct path *link,
 enum {WALK_FOLLOW = 1, WALK_MORE = 2};
 
 /*
+ * Be careful in case the dentry is unlinked or renamed. Any mounts
+ * stacked on top of it are going away. We need to make sure that we
+ * don't reveal the underyling dentry during refwalk. In rcuwalk we
+ * catch this via d_seq and another lookup for the name. Give the same
+ * guarantee in refwalk.
+ */
+static bool unlink_may_reveal(struct nameidata *nd, struct path *path)
+{
+	struct dentry *dentry = path->dentry;
+
+	if (nd->flags & LOOKUP_REVAL)
+		return false;
+	/* We crossed onto a mount and the name led us here while it still existed */
+	if (path->mnt != nd->path.mnt)
+		return false;
+	/* only a name on its way out is flagged */
+	if (likely(!cant_mount(dentry)))
+		return false;
+	if (!d_unlinked(dentry))
+		return false;
+	dput(dentry);
+	return true;
+}
+
+/*
  * Do we need to follow links? We _really_ want to be able
  * to do this check without having to look at inode->i_op,
  * so we keep a cache of "no, this doesn't need follow_link"
@@ -1868,6 +1893,9 @@ static inline int step_into(struct nameidata *nd, struct path *path,
 	if (likely(!d_is_symlink(path->dentry)) ||
 	   !(flags & WALK_FOLLOW || nd->flags & LOOKUP_FOLLOW)) {
 		/* not a symlink or should not follow */
+		if (!(nd->flags & LOOKUP_RCU) &&
+		    unlikely(unlink_may_reveal(nd, path)))
+			return -ESTALE;
 		path_to_nameidata(path, nd);
 		nd->inode = inode;
 		nd->seq = seq;
