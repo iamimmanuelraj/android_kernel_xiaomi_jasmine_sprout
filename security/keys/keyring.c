@@ -16,6 +16,9 @@
 #include <linux/security.h>
 #include <linux/seq_file.h>
 #include <linux/err.h>
+#include <linux/once.h>
+#include <linux/random.h>
+#include <linux/siphash.h>
 #include <keys/keyring-type.h>
 #include <keys/user-type.h>
 #include <linux/assoc_array_priv.h>
@@ -155,46 +158,53 @@ static int keyring_instantiate(struct key *keyring,
 }
 
 /*
- * Multiply 64-bits by 32-bits to 96-bits and fold back to 64-bit.  Ideally we'd
- * fold the carry back too, but that requires inline asm.
+ * Give key types address-independent identities.  Zero means that an ID has
+ * not yet been allocated.  As with inode sequence numbers used by futexes,
+ * this relies on the 64-bit counter not wrapping in a machine's lifetime.
  */
-static u64 mult_64x32_and_fold(u64 x, u32 y)
+static u64 key_index_id(atomic64_t *id)
 {
-	u64 hi = (u64)(u32)(x >> 32) * y;
-	u64 lo = (u64)(u32)(x) * y;
-	return lo + ((u64)(u32)hi << 32) + (u32)(hi >> 32);
+	static atomic64_t next_id;
+	u64 old, new;
+
+	old = atomic64_read(id);
+	if (likely(old))
+		return old;
+
+	do {
+		new = atomic64_inc_return(&next_id);
+	} while (WARN_ON_ONCE(!new));
+
+	old = 0;
+	if (!atomic64_try_cmpxchg_relaxed(id, &old, new))
+		return old;
+	return new;
 }
 
 /*
- * Hash a key type and description.
+ * The word that stands for the key type in the index key.  It takes the place
+ * of the key type pointer, so the index key layout below is unchanged.
+ */
+static unsigned long keyring_type_id(struct key_type *type)
+{
+	return key_index_id(&type->index_id);
+}
+
+/*
+ * Hash a key type and description.  KEYCTL_READ exposes the tree's traversal
+ * order, so no part of the index may contain kernel addresses.
  */
 static unsigned long hash_key_type_and_desc(const struct keyring_index_key *index_key)
 {
 	const unsigned level_shift = ASSOC_ARRAY_LEVEL_STEP;
 	const unsigned long fan_mask = ASSOC_ARRAY_FAN_MASK;
-	const char *description = index_key->description;
-	unsigned long hash, type;
-	u32 piece;
+	static siphash_key_t hash_key __read_mostly;
+	unsigned long hash;
 	u64 acc;
-	int n, desc_len = index_key->desc_len;
 
-	type = (unsigned long)index_key->type;
-
-	acc = mult_64x32_and_fold(type, desc_len + 13);
-	acc = mult_64x32_and_fold(acc, 9207);
-	for (;;) {
-		n = desc_len;
-		if (n <= 0)
-			break;
-		if (n > 4)
-			n = 4;
-		piece = 0;
-		memcpy(&piece, description, n);
-		description += n;
-		desc_len -= n;
-		acc = mult_64x32_and_fold(acc, piece);
-		acc = mult_64x32_and_fold(acc, 9207);
-	}
+	get_random_once(&hash_key, sizeof(hash_key));
+	acc = siphash(index_key->description, index_key->desc_len, &hash_key);
+	acc = siphash_2u64(keyring_type_id(index_key->type), acc, &hash_key);
 
 	/* Fold the hash down to 32 bits if need be. */
 	hash = acc;
@@ -218,12 +228,15 @@ static unsigned long hash_key_type_and_desc(const struct keyring_index_key *inde
  * On 32-bit systems the index key is laid out as:
  *
  *	0	4	5	9...
- *	hash	desclen	typeptr	desc[]
+ *	hash	desclen	typeid	desc[]
  *
  * On 64-bit systems:
  *
  *	0	8	9	17...
- *	hash	desclen	typeptr	desc[]
+ *	hash	desclen	typeid	desc[]
+ *
+ * where typeid is the key type's index ID (see keyring_type_id()), which
+ * takes the place of the type pointer.
  *
  * We return it one word-sized chunk at a time.
  */
@@ -239,10 +252,10 @@ static unsigned long keyring_get_key_chunk(const void *data, int level)
 	case 0:
 		return hash_key_type_and_desc(index_key);
 	case 1:
-		return ((unsigned long)index_key->type << 8) | desc_len;
+		return (keyring_type_id(index_key->type) << 8) | desc_len;
 	case 2:
 		if (desc_len == 0)
-			return (u8)((unsigned long)index_key->type >>
+			return (u8)(keyring_type_id(index_key->type) >>
 				    (ASSOC_ARRAY_KEY_CHUNK_SIZE - 8));
 		n--;
 		offset = 1;
@@ -262,7 +275,7 @@ static unsigned long keyring_get_key_chunk(const void *data, int level)
 
 		if (level == 2) {
 			chunk <<= 8;
-			chunk |= (u8)((unsigned long)index_key->type >>
+			chunk |= (u8)(keyring_type_id(index_key->type) >>
 				      (ASSOC_ARRAY_KEY_CHUNK_SIZE - 8));
 		}
 		return chunk;
@@ -316,8 +329,8 @@ static int keyring_diff_objects(const void *object, const void *data)
 
 	/* The next bit may not work on big endian */
 	level++;
-	seg_a = (unsigned long)a->type;
-	seg_b = (unsigned long)b->type;
+	seg_a = keyring_type_id(a->type);
+	seg_b = keyring_type_id(b->type);
 	if ((seg_a ^ seg_b) != 0)
 		goto differ;
 

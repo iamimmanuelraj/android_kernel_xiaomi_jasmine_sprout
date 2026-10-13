@@ -146,6 +146,7 @@ struct key_type {
 	struct key_restriction *(*lookup_restriction)(const char *params);
 
 	/* internal fields */
+	atomic64_t		index_id;	/* Opaque keyring index ID */
 	struct list_head	link;		/* link in types list */
 	struct lock_class_key	lock_class;	/* key->sem lock class */
 } __randomize_layout;
