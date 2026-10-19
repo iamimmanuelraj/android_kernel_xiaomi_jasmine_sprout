@@ -9,6 +9,8 @@ gen_headers_srcs_arm = [
     "include/uapi/**/*.h",
     "arch/arm/include/uapi/**/*.h",
     "techpack/*/include/uapi/*/**/*.h",
+    // targets of the include/uapi/linux/{ion,msm_ion}.h symlinks
+    "drivers/staging/android/uapi/*.h",
 ]
 
 gen_headers_exclude_srcs_arm = [
