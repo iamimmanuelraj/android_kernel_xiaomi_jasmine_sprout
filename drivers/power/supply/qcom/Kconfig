@@ -131,6 +131,14 @@ config QPNP_FG_GEN3
           the fuel gauge. The state of charge is reported through a BMS power
           supply property and also sends uevents when the capacity is updated.
 
+config QPNP_FG_GEN3_RESET_ATTR
+	bool "Let userspace trigger the GEN3 fuel gauge BCL reset (debug)"
+	depends on QPNP_FG_GEN3
+	help
+	  Make the bms fg_reset_clock property writable, so the BCL reset
+	  that recovers a hung RRADC can be triggered by hand. Only for
+	  debugging charger and RRADC problems; say N for releases.
+
 config QPNP_FG_GEN4
 	tristate "QPNP GEN4 fuel gauge driver"
 	depends on MFD_SPMI_PMIC
