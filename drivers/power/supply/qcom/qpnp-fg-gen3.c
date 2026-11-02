@@ -4121,7 +4121,7 @@ static int fg_property_is_writeable(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_COOL_TEMP:
 	case POWER_SUPPLY_PROP_WARM_TEMP:
 	case POWER_SUPPLY_PROP_HOT_TEMP:
-#ifdef CONFIG_QPNP_FG_GEN3_RESET_ATTR
+#ifdef CONFIG_QPNP_FG_GEN3_DEBUG
 	case POWER_SUPPLY_PROP_FG_RESET_CLOCK:
 #endif
 		return 1;
@@ -5563,6 +5563,50 @@ static void fg_cleanup(struct fg_gen3_chip *chip)
 	dev_set_drvdata(fg->dev, NULL);
 }
 
+#ifdef CONFIG_QPNP_FG_GEN3_DEBUG
+/*
+ * Debug: write one register, "<addr> <val>" to
+ * /sys/module/qpnp_fg_gen3/parameters/poke. Only the FG BATT_SOC and
+ * BATT_INFO peripherals and the RRADC are reachable, never the charger.
+ */
+static struct fg_dev *fg_debug_dev;
+
+static bool fg_debug_addr_ok(struct fg_dev *fg, unsigned int addr)
+{
+	return (addr >= fg->batt_soc_base && addr <= fg->batt_soc_base + 0xff) ||
+	       (addr >= fg->batt_info_base &&
+		addr <= fg->batt_info_base + 0xff) ||
+	       (fg->rradc_base && addr >= fg->rradc_base &&
+		addr <= fg->rradc_base + 0xff);
+}
+
+static int fg_debug_poke_set(const char *val, const struct kernel_param *kp)
+{
+	struct fg_dev *fg = fg_debug_dev;
+	unsigned int addr, data;
+	u8 old = 0, v;
+	int rc;
+
+	if (!fg)
+		return -ENODEV;
+	if (sscanf(val, "%i %i", &addr, &data) != 2 || data > 0xff ||
+	    !fg_debug_addr_ok(fg, addr))
+		return -EINVAL;
+
+	fg_read(fg, addr, &old, 1);
+	v = data;
+	rc = fg_write(fg, addr, &v, 1);
+	pr_info("FG debug poke %04x: %02x -> %02x rc=%d\n", addr, old, data,
+		rc);
+	return rc;
+}
+
+static const struct kernel_param_ops fg_debug_poke_ops = {
+	.set = fg_debug_poke_set,
+};
+module_param_cb(poke, &fg_debug_poke_ops, NULL, 0200);
+#endif
+
 static int fg_gen3_probe(struct platform_device *pdev)
 {
 	struct fg_gen3_chip *chip;
@@ -5684,6 +5728,9 @@ static int fg_gen3_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, chip);
+#ifdef CONFIG_QPNP_FG_GEN3_DEBUG
+	fg_debug_dev = fg;
+#endif
 
 	rc = fg_hw_init(fg);
 	if (rc < 0) {
