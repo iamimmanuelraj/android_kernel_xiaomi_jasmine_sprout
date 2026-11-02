@@ -318,6 +318,11 @@ struct smb_charger {
 	struct work_struct	legacy_detection_work;
 	struct delayed_work	uusb_otg_work;
 	struct delayed_work	bb_removal_work;
+	/* charger stuck in DISABLE_CHARGE: check once, then dump registers */
+	struct delayed_work	chg_disable_check_work;
+	bool			chg_disable_check_armed;
+	bool			chg_disable_dumped;
+	unsigned long		chg_disable_dump_time;
 
 	/* cached status */
 	int			voltage_min_uv;
@@ -574,6 +579,8 @@ int smblib_get_prop_battery_full_design(struct smb_charger *chg,
 int smblib_set_prop_rerun_apsd(struct smb_charger *chg,
 				const union power_supply_propval *val);
 #endif
+
+void smblib_dump_regs(struct smb_charger *chg, const char *reason);
 
 int smblib_init(struct smb_charger *chg);
 int smblib_deinit(struct smb_charger *chg);

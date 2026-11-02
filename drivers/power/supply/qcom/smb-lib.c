@@ -1914,6 +1914,146 @@ int smblib_get_prop_batt_capacity(struct smb_charger *chg,
 	return rc;
 }
 
+/*
+ * Charger stuck in DISABLE_CHARGE.
+ *
+ * On jasmine the charger has stayed in DISABLE_CHARGE ("Not charging")
+ * with a source attached, no software vote against charging and a good
+ * battery; a reboot did not clear it, a power-off did. When that state
+ * is still there a minute after it was first seen, dump the charger,
+ * fuel gauge and RRADC peripherals once, so the cause shows up in the
+ * log. Writing to the charger device's regdump attribute dumps them on
+ * demand, for a known-good state to compare with.
+ */
+#define CHG_DISABLE_CHECK_DELAY_MS	60000
+#define CHG_DISABLE_DUMP_INTERVAL_MS	(10 * 60 * 1000)
+#define SMBLIB_DUMP_LINE		32
+
+static const struct {
+	u16		base;
+	const char	*name;
+} smblib_dump_blocks[] = {
+	{ CHGR_BASE,	"chgr" },
+	{ OTG_BASE,	"otg" },
+	{ BATIF_BASE,	"batif" },
+	{ USBIN_BASE,	"usbin" },
+	{ DCIN_BASE,	"dcin" },
+	{ MISC_BASE,	"misc" },
+	{ 0x4000,	"fg_batt_soc" },
+	{ 0x4100,	"fg_batt_info" },
+	{ 0x4500,	"rradc" },
+};
+
+static void smblib_dump_votable(struct votable *votable, const char *name)
+{
+	const char *client;
+
+	if (!votable)
+		return;
+
+	client = get_effective_client(votable);
+	pr_info("smb2-regdump: vote %s=%d by %s\n", name,
+		get_effective_result(votable), client ? client : "none");
+}
+
+void smblib_dump_regs(struct smb_charger *chg, const char *reason)
+{
+	u8 buf[SMBLIB_DUMP_LINE];
+	unsigned int val;
+	int i, j, off, errors = 0;
+
+	pr_info("smb2-regdump: begin (%s) typec_mode=%d real_type=%d\n",
+		reason, chg->typec_mode, chg->real_charger_type);
+
+	for (i = 0; i < ARRAY_SIZE(smblib_dump_blocks); i++) {
+		for (off = 0; off < 0x100; off += SMBLIB_DUMP_LINE) {
+			for (j = 0; j < SMBLIB_DUMP_LINE; j++) {
+				if (regmap_read(chg->regmap,
+						smblib_dump_blocks[i].base +
+						off + j, &val) < 0) {
+					val = 0xee;
+					errors++;
+				}
+				buf[j] = val;
+			}
+			pr_info("smb2-regdump: %-12s %04x: %*ph\n",
+				smblib_dump_blocks[i].name,
+				smblib_dump_blocks[i].base + off,
+				SMBLIB_DUMP_LINE, buf);
+		}
+	}
+
+	smblib_dump_votable(chg->chg_disable_votable, "CHG_DISABLE");
+	smblib_dump_votable(chg->usb_icl_votable, "USB_ICL");
+	smblib_dump_votable(chg->fcc_votable, "FCC");
+	smblib_dump_votable(chg->fv_votable, "FV");
+	smblib_dump_votable(chg->pl_disable_votable, "PL_DISABLE");
+	smblib_dump_votable(chg->dc_suspend_votable, "DC_SUSPEND");
+	smblib_dump_votable(chg->apsd_disable_votable, "APSD_DISABLE");
+	smblib_dump_votable(chg->pd_allowed_votable, "PD_ALLOWED");
+	pr_info("smb2-regdump: end, %d read errors\n", errors);
+}
+
+static void smblib_chg_disable_check_work(struct work_struct *work)
+{
+	struct smb_charger *chg = container_of(work, struct smb_charger,
+						chg_disable_check_work.work);
+	union power_supply_propval pval = {0, };
+	const char *client;
+	u8 stat;
+	int rc;
+
+	chg->chg_disable_check_armed = false;
+
+	rc = smblib_get_prop_usb_online(chg, &pval);
+	if (rc < 0 || !pval.intval)
+		return;
+
+	rc = smblib_read(chg, BATTERY_CHARGER_STATUS_1_REG, &stat);
+	if (rc < 0 ||
+	    (stat & BATTERY_CHARGER_STATUS_MASK) != DISABLE_CHARGE)
+		return;
+
+	chg->chg_disable_dumped = true;
+
+	/* expected while software holds charging or the input off */
+	if (get_effective_result(chg->chg_disable_votable) > 0) {
+		client = get_effective_client(chg->chg_disable_votable);
+		pr_info("smb2-regdump: charging disabled by %s\n",
+			client ? client : "none");
+		return;
+	}
+	if (get_effective_result(chg->usb_icl_votable) == 0) {
+		client = get_effective_client(chg->usb_icl_votable);
+		pr_info("smb2-regdump: input suspended by %s\n",
+			client ? client : "none");
+		return;
+	}
+
+	if (chg->chg_disable_dump_time &&
+	    time_before(jiffies, chg->chg_disable_dump_time +
+			msecs_to_jiffies(CHG_DISABLE_DUMP_INTERVAL_MS)))
+		return;
+	chg->chg_disable_dump_time = jiffies;
+
+	smblib_dump_regs(chg, "stuck in DISABLE_CHARGE");
+}
+
+static void smblib_chg_disable_seen(struct smb_charger *chg, bool disabled)
+{
+	if (!disabled) {
+		chg->chg_disable_dumped = false;
+		return;
+	}
+
+	if (chg->chg_disable_dumped || chg->chg_disable_check_armed)
+		return;
+
+	chg->chg_disable_check_armed = true;
+	schedule_delayed_work(&chg->chg_disable_check_work,
+			msecs_to_jiffies(CHG_DISABLE_CHECK_DELAY_MS));
+}
+
 int smblib_get_prop_batt_status(struct smb_charger *chg,
 				union power_supply_propval *val)
 {
@@ -1958,6 +2098,8 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 		return rc;
 	}
 	stat = stat & BATTERY_CHARGER_STATUS_MASK;
+
+	smblib_chg_disable_seen(chg, usb_online && stat == DISABLE_CHARGE);
 
 	if (!usb_online && !dc_online) {
 		switch (stat) {
@@ -5856,6 +5998,8 @@ int smblib_init(struct smb_charger *chg)
 	INIT_WORK(&chg->legacy_detection_work, smblib_legacy_detection_work);
 	INIT_DELAYED_WORK(&chg->uusb_otg_work, smblib_uusb_otg_work);
 	INIT_DELAYED_WORK(&chg->bb_removal_work, smblib_bb_removal_work);
+	INIT_DELAYED_WORK(&chg->chg_disable_check_work,
+			smblib_chg_disable_check_work);
 	chg->fake_capacity = -EINVAL;
 	chg->fake_input_current_limited = -EINVAL;
 	chg->fake_batt_status = -EINVAL;
@@ -5929,6 +6073,7 @@ int smblib_deinit(struct smb_charger *chg)
 		cancel_work_sync(&chg->legacy_detection_work);
 		cancel_delayed_work_sync(&chg->uusb_otg_work);
 		cancel_delayed_work_sync(&chg->bb_removal_work);
+		cancel_delayed_work_sync(&chg->chg_disable_check_work);
 		power_supply_unreg_notifier(&chg->nb);
 		smblib_destroy_votables(chg);
 		qcom_step_chg_deinit();
