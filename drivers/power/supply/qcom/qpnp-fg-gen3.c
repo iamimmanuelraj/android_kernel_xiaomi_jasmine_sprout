@@ -232,6 +232,7 @@ struct fg_gen3_chip {
 	struct fg_ttf		ttf;
 	struct delayed_work	ttf_work;
 	struct delayed_work	pl_enable_work;
+	struct delayed_work	batt_id_work;
 	enum slope_limit_status	slope_limit_sts;
 	char			batt_profile[PROFILE_LEN];
 	int			esr_timer_charging_default[NUM_ESR_TIMERS];
@@ -859,6 +860,32 @@ out:
 
 	vote(fg->batt_miss_irq_en_votable, BATT_MISS_IRQ_VOTER, true, 0);
 	return rc;
+}
+
+/*
+ * A BCL reset (the RRADC hang recovery, qcom,rradc-fg-reset-wa) clears
+ * the RRADC battery ID results (BATT_ID_STS reads 0x10, the ID data 0)
+ * and nothing measures it again until the next PMIC power-up. The
+ * charger then refuses to charge on the next input attach: it sits in
+ * DISABLE_CHARGE with CC soft terminate and a zero charge current target
+ * until a power-off. Measuring the battery ID once more brings charging
+ * back at once, so do that shortly after every BCL reset.
+ */
+#define BATT_ID_REMEASURE_DELAY_MS	1000
+static void batt_id_work(struct work_struct *work)
+{
+	struct fg_gen3_chip *chip = container_of(work, struct fg_gen3_chip,
+						batt_id_work.work);
+	struct fg_dev *fg = &chip->fg;
+	int rc;
+
+	rc = fg_get_batt_id(fg);
+	if (rc < 0)
+		pr_err("Couldn't measure the battery ID after a BCL reset, rc=%d\n",
+			rc);
+	else
+		pr_info("battery ID measured again after a BCL reset: %d ohm\n",
+			fg->batt_id_ohms);
 }
 
 #ifdef CONFIG_MACH_LONGCHEER
@@ -4101,6 +4128,9 @@ static int fg_psy_set_property(struct power_supply *psy,
 			pr_err("Error in resetting BCL clock, rc=%d\n", rc);
 			return rc;
 		}
+		/* not inline: the RRADC requests this reset holding its lock */
+		schedule_delayed_work(&chip->batt_id_work,
+				msecs_to_jiffies(BATT_ID_REMEASURE_DELAY_MS));
 		break;
 	default:
 		break;
@@ -5543,6 +5573,7 @@ static void fg_cleanup(struct fg_gen3_chip *chip)
 	cancel_work_sync(&fg->status_change_work);
 	cancel_work_sync(&fg->esr_filter_work);
 	cancel_delayed_work_sync(&chip->pl_enable_work);
+	cancel_delayed_work_sync(&chip->batt_id_work);
 
 	fg_unregister_interrupts(fg, chip, FG_GEN3_IRQ_MAX);
 	alarm_try_to_cancel(&fg->esr_filter_alarm);
@@ -5713,6 +5744,7 @@ static int fg_gen3_probe(struct platform_device *pdev)
 	INIT_WORK(&fg->status_change_work, status_change_work);
 	INIT_WORK(&fg->esr_sw_work, fg_esr_sw_work);
 	INIT_DELAYED_WORK(&chip->ttf_work, ttf_work);
+	INIT_DELAYED_WORK(&chip->batt_id_work, batt_id_work);
 	INIT_DELAYED_WORK(&fg->sram_dump_work, sram_dump_work);
 	INIT_WORK(&fg->esr_filter_work, esr_filter_work);
 	alarm_init(&fg->esr_filter_alarm, ALARM_BOOTTIME,
