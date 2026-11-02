@@ -505,8 +505,17 @@ static void msm_restart_prepare(const char *cmd)
 	if (force_warm_reboot)
 		pr_info("Forcing a warm reset of the system\n");
 
-	/* Hard reset the PMIC unless memory contents must be maintained. */
-	if (force_warm_reboot || need_warm_reset)
+	/*
+	 * "pmic-reset": hard reset even with qcom,force-warm-reboot, so the
+	 * PMIC peripherals (charger, fuel gauge, RRADC) restart like after a
+	 * power cycle. A warm reset leaves them as they are. RAM, and with it
+	 * pstore, is not kept across this one.
+	 */
+	if (!in_panic && cmd && !strcmp(cmd, "pmic-reset")) {
+		pr_emerg("pmic-reset: hard resetting the PMIC peripherals\n");
+		qpnp_pon_system_pwr_off(PON_POWER_OFF_HARD_RESET);
+	} else if (force_warm_reboot || need_warm_reset)
+		/* Hard reset the PMIC unless memory contents must be kept. */
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_WARM_RESET);
 	else
 		qpnp_pon_system_pwr_off(PON_POWER_OFF_HARD_RESET);
