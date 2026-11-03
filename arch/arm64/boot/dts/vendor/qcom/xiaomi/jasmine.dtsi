@@ -105,3 +105,12 @@
 &pm660_rradc {
 	qcom,rradc-fg-reset-wa;
 };
+
+/*
+ * Without an ADC channel the temperature alarm reports a fixed 37 C
+ * placeholder. Feed it the PM660 die temperature, as stock and mainline do.
+ */
+&pm660_tz {
+	io-channels = <&pm660_vadc ADC_DIE_TEMP>;
+	io-channel-names = "thermal";
+};
