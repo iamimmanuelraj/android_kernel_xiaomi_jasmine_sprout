@@ -150,3 +150,18 @@
 	cpu-1-3-step { thermal-sensors = <&tsens 7>; };
 	camera-lowf { thermal-sensors = <&tsens 12>; };
 };
+
+/*
+ * Front flash: Xiaomi caps this LED at 100 mA in flash mode and 150 mA as a
+ * torch, and runs both at 90 mA, so the pre-flash and the main flash land at
+ * the same ~90 mA and flash selfies come out dark. Use the 150 mA torch limit
+ * for both, and never more.
+ */
+&pm660l_flash2 {
+	qcom,max-current = <150>;
+	qcom,current-ma = <150>;
+};
+
+&pm660l_torch2 {
+	qcom,current-ma = <150>;
+};
