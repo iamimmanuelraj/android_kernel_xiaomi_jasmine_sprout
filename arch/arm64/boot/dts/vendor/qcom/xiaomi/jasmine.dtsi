@@ -114,3 +114,39 @@
 	io-channels = <&pm660_vadc ADC_DIE_TEMP>;
 	io-channel-names = "thermal";
 };
+
+/*
+ * The 4.19 thermal zones carry the stock logical TSENS ids, but tsens2xxx
+ * reads the cell as the hardware channel. Stock translated them with
+ * qcom,sensor-id = <0 10 11 4 5 6 7 8 13 2 3 12 9 1>, which nothing reads
+ * in 4.19, so 13 of the 14 zones watched the wrong sensor: gpu-step
+ * throttled the GPU on a gold-cluster sensor and the real GPU sensor had
+ * no throttle, cpu-1-0-step isolated CPU4 on a non-CPU sensor,
+ * cpu-1-1..3-step each used the previous core's sensor and CPU7's own
+ * sensor had no step zone. Use sensor-id[logical id]. On jasmine, loading
+ * CPU0, CPU1 and CPU4-7 one at a time and a WebGL load (the GPU start
+ * showed on hw13 within 2 s) matched this table for the gold cores, the
+ * silver cluster and the GPU; the other channels follow the stock table.
+ */
+&thermal_zones {
+	cpuss-0-usr { thermal-sensors = <&tsens 10>; };
+	cpuss-1-usr { thermal-sensors = <&tsens 11>; };
+	cpu-1-0-usr { thermal-sensors = <&tsens 4>; };
+	cpu-1-1-usr { thermal-sensors = <&tsens 5>; };
+	cpu-1-2-usr { thermal-sensors = <&tsens 6>; };
+	cpu-1-3-usr { thermal-sensors = <&tsens 7>; };
+	cpuss-2-usr { thermal-sensors = <&tsens 8>; };
+	gpu-usr { thermal-sensors = <&tsens 13>; };
+	video-usr { thermal-sensors = <&tsens 2>; };
+	mdm-core-usr { thermal-sensors = <&tsens 3>; };
+	camera-usr { thermal-sensors = <&tsens 12>; };
+	cpuss-3-usr { thermal-sensors = <&tsens 9>; };
+	cdsp-usr { thermal-sensors = <&tsens 1>; };
+	gpu-step { thermal-sensors = <&tsens 13>; };
+	cpuss-0-step { thermal-sensors = <&tsens 10>; };
+	cpu-1-0-step { thermal-sensors = <&tsens 4>; };
+	cpu-1-1-step { thermal-sensors = <&tsens 5>; };
+	cpu-1-2-step { thermal-sensors = <&tsens 6>; };
+	cpu-1-3-step { thermal-sensors = <&tsens 7>; };
+	camera-lowf { thermal-sensors = <&tsens 12>; };
+};
