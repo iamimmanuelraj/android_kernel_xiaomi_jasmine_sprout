@@ -191,6 +191,13 @@
 #define FG_RR_CONV_STALLED_RETRY_CNT		4
 #define FG_RR_CONV_RESET_RETRY_CNT		10
 #define FG_RR_FG_RESET_INTERVAL_MS		60000
+/*
+ * Undocumented per-chip values at 0xF1-0xFC. On jasmine they have read
+ * all zero after some "rradc is hung" events; die_temp then reads ~23 C
+ * low and chg_temp ~18 C high until the PMIC is reset.
+ */
+#define FG_ADC_RR_TRIM_BASE			0xF1
+#define FG_ADC_RR_TRIM_LEN			12
 #define FG_RR_TP_REV_VERSION1		21
 #define FG_RR_TP_REV_VERSION2		29
 #define FG_RR_TP_REV_VERSION3		32
@@ -772,6 +779,26 @@ static bool rradc_is_usb_present(struct rradc_chip *chip)
 	return usb_present;
 }
 
+static void rradc_check_trims(struct rradc_chip *chip, const char *when)
+{
+	u8 buf[FG_ADC_RR_TRIM_LEN];
+	int i, rc;
+
+	rc = rradc_read(chip, FG_ADC_RR_TRIM_BASE, buf, sizeof(buf));
+	if (rc < 0) {
+		pr_err("Couldn't read the RRADC trims %s, rc=%d\n", when, rc);
+		return;
+	}
+
+	for (i = 0; i < sizeof(buf); i++)
+		if (buf[i])
+			return;
+
+	pr_err("RRADC trims 0x%02x-0x%02x read 0 %s: die and charger temperatures are invalid until a PMIC reset\n",
+		FG_ADC_RR_TRIM_BASE, FG_ADC_RR_TRIM_BASE + FG_ADC_RR_TRIM_LEN - 1,
+		when);
+}
+
 static int rradc_fg_reset(struct rradc_chip *chip)
 {
 	union power_supply_propval pval = {0, };
@@ -790,10 +817,13 @@ static int rradc_fg_reset(struct rradc_chip *chip)
 	chip->fg_reset_done = true;
 	chip->last_fg_reset = jiffies;
 	pr_err("rradc is hung, Proceed to recovery\n");
+	rradc_check_trims(chip, "before the BCL reset");
 	rc = power_supply_set_property(chip->bms_psy,
 			POWER_SUPPLY_PROP_FG_RESET_CLOCK, &pval);
 	if (rc < 0)
 		pr_err("Couldn't reset FG clock rc=%d\n", rc);
+	else
+		rradc_check_trims(chip, "after the BCL reset");
 
 	return rc;
 }
@@ -1343,6 +1373,8 @@ static int rradc_probe(struct platform_device *pdev)
 	rc = rradc_get_dt_data(chip, node);
 	if (rc)
 		return rc;
+
+	rradc_check_trims(chip, "at boot");
 
 	indio_dev->dev.parent = dev;
 	indio_dev->dev.of_node = node;
