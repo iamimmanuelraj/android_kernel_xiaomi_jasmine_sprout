@@ -34,6 +34,8 @@
 };
 
 &pm660_charger {
+	/* Lets step-chg-jeita load the SW-JEITA tables from the battery profile */
+	qcom,battery-data = <&mtp_batterydata>;
 	qcom,usb-icl-ua = <2900000>;
 	qcom,otg-cl-ua = <1500000>;
 	qcom,dc-icl-ua = <2900000>;
