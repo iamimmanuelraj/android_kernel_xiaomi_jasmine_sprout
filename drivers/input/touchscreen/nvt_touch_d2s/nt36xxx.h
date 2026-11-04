@@ -19,6 +19,7 @@
 #ifndef 	_LINUX_NVT_TOUCH_H
 #define		_LINUX_NVT_TOUCH_H
 
+#include <linux/completion.h>
 #include <linux/i2c.h>
 #include <linux/input.h>
 #include <linux/regulator/consumer.h>
@@ -138,6 +139,11 @@ struct nvt_ts_data {
 	uint8_t carrier_system;
 	uint16_t nvt_pid;
 	struct wakeup_source *gesture_wakeup;
+#if WAKEUP_GESTURE
+	bool irq_wake;			/* enable_irq_wake() is in effect */
+	bool dev_pm_suspend;		/* between system suspend and resume */
+	struct completion dev_pm_resume;	/* done while the system runs */
+#endif
 };
 
 #if NVT_TOUCH_PROC

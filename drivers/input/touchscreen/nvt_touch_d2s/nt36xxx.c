@@ -248,6 +248,8 @@ bool delay_gesture = false;
 bool suspend_state = false;
 #define WAKEUP_OFF 4
 #define WAKEUP_ON 5
+/* how long a gesture IRQ waits for the system resume (nvt_ts_work_func) */
+#define NVT_PM_RESUME_TIMEOUT_MS 500
 
 int nvt_gesture_switch(struct input_dev *dev, unsigned int type, unsigned int code, int value)
 {
@@ -1062,6 +1064,25 @@ static void nvt_ts_work_func(struct work_struct *work)
 	int32_t finger_cnt = 0;
 	int32_t tries = 0;
 
+#if WAKEUP_GESTURE
+	/*
+	 * i2c-msm-v2 refuses every transfer between its suspend_noirq and
+	 * resume_noirq ("calling xfer when system is suspended"). A gesture
+	 * can queue this work while the system goes down, before the IRQ is
+	 * armed for wakeup, or while it comes back up. Wait for our own
+	 * system resume callback, which runs after the parent adapter's,
+	 * instead of reading a suspended bus and losing the gesture.
+	 */
+	if (READ_ONCE(ts->dev_pm_suspend) &&
+	    !wait_for_completion_timeout(&ts->dev_pm_resume,
+					 msecs_to_jiffies(NVT_PM_RESUME_TIMEOUT_MS))) {
+		NVT_ERR("system still suspended after %d ms, event dropped\n",
+			NVT_PM_RESUME_TIMEOUT_MS);
+		enable_irq(ts->client->irq);
+		return;
+	}
+#endif
+
 	mutex_lock(&ts->lock);
 
 	for (;;) {
@@ -1325,6 +1346,12 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
+#if WAKEUP_GESTURE
+	ts->irq_wake = false;
+	ts->dev_pm_suspend = false;
+	init_completion(&ts->dev_pm_resume);
+	complete_all(&ts->dev_pm_resume);
+#endif
 
 
 	nvt_parse_dt(&client->dev);
@@ -1469,11 +1496,13 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	if (client->irq) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 
-#if WAKEUP_GESTURE
-		ret = request_irq(client->irq, nvt_ts_irq_handler, ts->int_trigger_type | IRQF_NO_SUSPEND, client->name, ts);
-#else
+		/*
+		 * No IRQF_NO_SUSPEND: the gesture IRQ is a wake IRQ while the
+		 * screen is off (enable_irq_wake() in nvt_ts_suspend()), so
+		 * the PM core arms it and replays it on resume instead of
+		 * running the handler while the I2C bus is suspended.
+		 */
 		ret = request_irq(client->irq, nvt_ts_irq_handler, ts->int_trigger_type, client->name, ts);
-#endif
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
 			goto err_int_request_failed;
@@ -1658,7 +1687,8 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 #endif
 
-		enable_irq_wake(ts->client->irq);
+		if (!ts->irq_wake && !enable_irq_wake(ts->client->irq))
+			ts->irq_wake = true;
 
 		NVT_LOG("Enabled touch wakeup gesture\n");
 
@@ -1714,6 +1744,13 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	NVT_LOG("start\n");
 
+#if WAKEUP_GESTURE
+	/* balance nvt_ts_suspend(), or the IRQ stays a wake source */
+	if (ts->irq_wake) {
+		disable_irq_wake(ts->client->irq);
+		ts->irq_wake = false;
+	}
+#endif
 
 	nvt_bootloader_reset();
 	nvt_check_fw_reset_state(RESET_STATE_REK);
@@ -1834,10 +1871,29 @@ static void nvt_ts_late_resume(struct early_suspend *h)
 }
 #endif
 
-#if 0
+#if WAKEUP_GESTURE && defined(CONFIG_PM_SLEEP)
+/*
+ * System sleep only: the touch IC keeps its mode (gesture or sleep, set by
+ * the FB notifier). These just tell nvt_ts_work_func() when the I2C bus is
+ * usable again.
+ */
+static int nvt_ts_pm_suspend(struct device *dev)
+{
+	reinit_completion(&ts->dev_pm_resume);
+	WRITE_ONCE(ts->dev_pm_suspend, true);
+	return 0;
+}
+
+static int nvt_ts_pm_resume(struct device *dev)
+{
+	WRITE_ONCE(ts->dev_pm_suspend, false);
+	complete_all(&ts->dev_pm_resume);
+	return 0;
+}
+
 static const struct dev_pm_ops nvt_ts_dev_pm_ops = {
-	.suspend = nvt_ts_suspend,
-	.resume  = nvt_ts_resume,
+	.suspend = nvt_ts_pm_suspend,
+	.resume  = nvt_ts_pm_resume,
 };
 #endif
 
@@ -1869,10 +1925,8 @@ static struct i2c_driver nvt_i2c_driver = {
 	.driver = {
 		.name	= NVT_I2C_NAME,
 		.owner	= THIS_MODULE,
-#if 0
-#ifdef CONFIG_PM
+#if WAKEUP_GESTURE && defined(CONFIG_PM_SLEEP)
 		.pm = &nvt_ts_dev_pm_ops,
-#endif
 #endif
 #ifdef CONFIG_OF
 		.of_match_table = nvt_match_table,
