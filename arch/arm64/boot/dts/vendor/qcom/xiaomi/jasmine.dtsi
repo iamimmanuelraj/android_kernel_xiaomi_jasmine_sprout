@@ -116,6 +116,20 @@
 };
 
 /*
+ * Nothing is fitted on PM660 AMUX_THM4 here: with a THM4 entry in the
+ * rev2 ADC table the Longcheer backlight_therm channel reads the bare
+ * 100k pull-up (open pin, -40 C) whatever the phone's temperature. Drop
+ * the channel and its thermal zone, which never had a working sensor.
+ */
+&pm660_vadc {
+	/delete-node/ backlight_therm;
+};
+
+&thermal_zones {
+	/delete-node/ backlight_therm;
+};
+
+/*
  * The 4.19 thermal zones carry the stock logical TSENS ids, but tsens2xxx
  * reads the cell as the hardware channel. Stock translated them with
  * qcom,sensor-id = <0 10 11 4 5 6 7 8 13 2 3 12 9 1>, which nothing reads
