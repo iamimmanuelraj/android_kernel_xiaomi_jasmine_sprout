@@ -1559,6 +1559,7 @@ static enum power_supply_property smb1351_parallel_properties[] = {
 	POWER_SUPPLY_PROP_INPUT_SUSPEND,
 	POWER_SUPPLY_PROP_PARALLEL_BATFET_MODE,
 	POWER_SUPPLY_PROP_MODEL_NAME,
+	POWER_SUPPLY_PROP_DIE_HEALTH,
 };
 
 static int smb1351_parallel_set_chg_suspend(struct smb1351_charger *chip,
@@ -1700,6 +1701,24 @@ static bool smb1351_is_input_current_limited(struct smb1351_charger *chip)
 	}
 
 	return !!(reg & IRQ_IC_LIMIT_STATUS_BIT);
+}
+
+/*
+ * The SMB1351 has no die temperature reading. The only die thermal state
+ * it reports is the real-time status of its internal temperature limit
+ * interrupt (IRQ_B bit 0), so report Hot while that is set.
+ */
+static int smb1351_get_prop_die_health(struct smb1351_charger *chip)
+{
+	int rc;
+	u8 reg;
+
+	rc = smb1351_read_reg(chip, IRQ_B_REG, &reg);
+	if (rc)
+		return POWER_SUPPLY_HEALTH_UNKNOWN;
+
+	return (reg & IRQ_INTERNAL_TEMP_LIMIT_BIT) ? POWER_SUPPLY_HEALTH_HOT :
+						      POWER_SUPPLY_HEALTH_GOOD;
 }
 
 static bool smb1351_is_usb_present(struct smb1351_charger *chip)
@@ -1845,6 +1864,9 @@ static int smb1351_parallel_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_MODEL_NAME:
 		val->strval = "smb1351";
+		break;
+	case POWER_SUPPLY_PROP_DIE_HEALTH:
+		val->intval = smb1351_get_prop_die_health(chip);
 		break;
 	default:
 		return -EINVAL;
