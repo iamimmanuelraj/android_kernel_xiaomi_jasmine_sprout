@@ -442,11 +442,19 @@ int snd_soc_put_volsw_sx(struct snd_kcontrol *kcontrol,
 	unsigned int mask = (1U << (fls(min + max) - 1)) - 1;
 	int err = 0;
 	unsigned int val, val_mask, val2 = 0;
+	int pmax = mc->platform_max ? mc->platform_max : max;
+	/*
+	 * The msm codec drivers declare their SX controls with a negative
+	 * min and max as the top register value (DEC1 Volume: -84..40,
+	 * 124 levels, 84 = 0 dB), and snd_soc_info_volsw() reports
+	 * platform_max - min levels for them. Checking against max alone
+	 * rejects every value above 40 (-44 dB), 0 dB included. Check
+	 * against the range that info reports.
+	 */
+	unsigned int levels = min < 0 ? pmax - min : pmax;
 
 	val = ucontrol->value.integer.value[0];
-	if (mc->platform_max && val > mc->platform_max)
-		return -EINVAL;
-	if (val > max)
+	if (val > levels)
 		return -EINVAL;
 	if (val < 0)
 		return -EINVAL;
@@ -461,9 +469,7 @@ int snd_soc_put_volsw_sx(struct snd_kcontrol *kcontrol,
 	if (snd_soc_volsw_is_stereo(mc)) {
 		val2 = ucontrol->value.integer.value[1];
 
-		if (mc->platform_max && val2 > mc->platform_max)
-			return -EINVAL;
-		if (val2 > max)
+		if (val2 > levels)
 			return -EINVAL;
 
 		val_mask = mask << rshift;
