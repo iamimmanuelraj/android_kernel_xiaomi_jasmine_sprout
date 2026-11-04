@@ -1830,7 +1830,7 @@ int wlan_hdd_sap_cfg_dfs_override(struct hdd_adapter *adapter)
  * from the vendor command buffer; and sets ACS start and end channel for the
  * given band.
  *
- * Return: 0 if success; -EINVAL if ACS channel list is NULL
+ * Return: 0 if success; -EINVAL if ACS channel list is NULL or empty
  */
 static int wlan_hdd_set_acs_ch_range(
 	struct sap_config *sap_cfg, enum qca_wlan_vendor_acs_hw_mode hw_mode,
@@ -1862,8 +1862,11 @@ static int wlan_hdd_set_acs_ch_range(
 	if (vht_enabled)
 		sap_cfg->acs_cfg.hw_mode = eCSR_DOT11_MODE_11ac;
 
-	/* Parse ACS Chan list from hostapd */
-	if (!sap_cfg->acs_cfg.ch_list)
+	/*
+	 * Parse ACS Chan list from hostapd. An empty list would make the
+	 * end channel below read the byte before the list.
+	 */
+	if (!sap_cfg->acs_cfg.ch_list || !sap_cfg->acs_cfg.ch_list_count)
 		return -EINVAL;
 
 	sap_cfg->acs_cfg.start_ch = sap_cfg->acs_cfg.ch_list[0];
@@ -2687,6 +2690,27 @@ static void hdd_avoid_acs_channels(struct hdd_context *hdd_ctx,
 #endif
 
 /**
+ * hdd_acs_list_has_pcl_chan() - Check if the ACS list shares a channel
+ * with the PCL
+ * @sap_config: SAP config holding the ACS channel list and the PCL
+ *
+ * Return: true if at least one channel of the ACS list is in the PCL
+ */
+static bool hdd_acs_list_has_pcl_chan(struct sap_config *sap_config)
+{
+	uint32_t i, j;
+
+	for (i = 0; i < sap_config->acs_cfg.ch_list_count; i++)
+		for (j = 0; j < sap_config->acs_cfg.pcl_ch_count &&
+			    j < QDF_MAX_NUM_CHAN; j++)
+			if (sap_config->acs_cfg.ch_list[i] ==
+			    sap_config->acs_cfg.pcl_channels[j])
+				return true;
+
+	return false;
+}
+
+/**
  * __wlan_hdd_cfg80211_do_acs(): CFG80211 handler function for DO_ACS Vendor CMD
  * @wiphy:  Linux wiphy struct pointer
  * @wdev:   Linux wireless device struct pointer
@@ -2722,6 +2746,7 @@ static int __wlan_hdd_cfg80211_do_acs(struct wiphy *wiphy,
 	bool etsi13_srd_chan;
 	bool go_11ac_override = 0;
 	bool sap_11ac_override = 0;
+	bool trim_acs_to_pcl;
 	uint8_t conc_channel;
 	mac_handle_t mac_handle;
 
@@ -2985,9 +3010,25 @@ static int __wlan_hdd_cfg80211_do_acs(struct wiphy *wiphy,
 		}
 	}
 
-	if (is_external_acs_policy &&
-	    policy_mgr_is_force_scc(hdd_ctx->psoc) &&
-	    policy_mgr_get_connection_count(hdd_ctx->psoc)) {
+	trim_acs_to_pcl = is_external_acs_policy &&
+			  policy_mgr_is_force_scc(hdd_ctx->psoc) &&
+			  policy_mgr_get_connection_count(hdd_ctx->psoc);
+
+	/*
+	 * Without DBS the PCL of a SAP next to a connected STA only holds
+	 * channels of the STA band. A SAP that hostapd limits to the other
+	 * band, e.g. a 2.4 GHz only hotspot while the STA is on 5 GHz, would
+	 * be trimmed to no channel at all and ACS would fail. Keep the
+	 * hostapd list then (older drivers only trimmed any band requests);
+	 * the MCC to SCC policy still picks the channel when the BSS starts.
+	 */
+	if (trim_acs_to_pcl && !hdd_acs_list_has_pcl_chan(sap_config)) {
+		hdd_info("ACS: no PCL channel in the %d requested channels, skip the PCL trim",
+			 sap_config->acs_cfg.ch_list_count);
+		trim_acs_to_pcl = false;
+	}
+
+	if (trim_acs_to_pcl) {
 		policy_mgr_trim_acs_channel_list(
 					sap_config->acs_cfg.pcl_channels,
 					sap_config->acs_cfg.pcl_ch_count,
