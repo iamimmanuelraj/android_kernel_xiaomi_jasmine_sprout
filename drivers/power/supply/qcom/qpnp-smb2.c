@@ -548,7 +548,11 @@ static int smb2_usb_get_prop(struct power_supply *psy,
 		else
 			val->intval = 1;
 #ifdef CONFIG_MACH_LONGCHEER
-		if (is_poweroff_charge != false)
+		/*
+		 * As stock: an unidentified (Unknown) source reads offline in
+		 * a normal boot; only off-mode charging keeps it online.
+		 */
+		if (!is_poweroff_charge)
 #endif
 		if (chg->real_charger_type == POWER_SUPPLY_TYPE_UNKNOWN)
 			val->intval = 0;
