@@ -2191,8 +2191,9 @@ static int sdhci_msm_dt_parse_hsr_info(struct device *dev,
 	}
 
 skip_hsr:
+	/* Only the 7nm DLL controllers (SDCC minor 0x6e/0x71/0x72) need it */
 	if (!msm_host->dll_hsr)
-		dev_info(dev, "Failed to get dll hsr settings from dt\n");
+		dev_dbg(dev, "Failed to get dll hsr settings from dt\n");
 	return ret;
 }
 
@@ -2201,7 +2202,8 @@ int sdhci_msm_parse_reset_data(struct device *dev,
 {
 	int ret = 0;
 
-	msm_host->core_reset = devm_reset_control_get(dev,
+	/* Optional: SoCs without a GCC SDCC BCR in their DT run without it */
+	msm_host->core_reset = devm_reset_control_get_optional(dev,
 					"core_reset");
 	if (IS_ERR(msm_host->core_reset)) {
 		ret = PTR_ERR(msm_host->core_reset);
@@ -5051,7 +5053,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 	int ret = -EOPNOTSUPP;
 
 	if (!reset) {
-		dev_err(dev, "unable to acquire core_reset\n");
+		dev_dbg(dev, "unable to acquire core_reset\n");
 		goto out;
 	}
 
