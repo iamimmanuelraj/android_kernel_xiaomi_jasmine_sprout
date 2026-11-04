@@ -9394,19 +9394,22 @@ int afe_set_lpass_clock_v2(u16 port_id, struct afe_clk_set *cfg)
 		return -EINVAL;
 	}
 
-	if (clk_src_name != NULL) {
-		if (cfg->clk_freq_in_hz % AFE_SAMPLING_RATE_8KHZ) {
-			if (clk_src_name[CLK_SRC_FRACT] != NULL)
-				ret = afe_set_source_clk(port_id,
-						clk_src_name[CLK_SRC_FRACT]);
-		} else if (clk_src_name[CLK_SRC_INTEGRAL] != NULL) {
+	/*
+	 * clk_src_name is a static array of strings, so NULL checks are
+	 * always true: test for a name instead. Only machine drivers that
+	 * call afe_set_clk_src_array() set one (qcs405, not sdm660).
+	 */
+	if (cfg->clk_freq_in_hz % AFE_SAMPLING_RATE_8KHZ) {
+		if (clk_src_name[CLK_SRC_FRACT][0] != '\0')
 			ret = afe_set_source_clk(port_id,
-					clk_src_name[CLK_SRC_INTEGRAL]);
-		}
-		if (ret < 0)
-			pr_err("%s: afe_set_source_clk fail %d\n",
-				__func__, ret);
+					clk_src_name[CLK_SRC_FRACT]);
+	} else if (clk_src_name[CLK_SRC_INTEGRAL][0] != '\0') {
+		ret = afe_set_source_clk(port_id,
+				clk_src_name[CLK_SRC_INTEGRAL]);
 	}
+	if (ret < 0)
+		pr_err("%s: afe_set_source_clk fail %d\n",
+			__func__, ret);
 	idx = afe_get_port_idx(port_id);
 	if (idx < 0) {
 		pr_debug("%s: cannot get clock id for port id 0x%x\n", __func__,
