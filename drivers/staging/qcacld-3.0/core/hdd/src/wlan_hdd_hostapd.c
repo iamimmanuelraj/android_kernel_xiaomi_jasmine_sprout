@@ -5495,6 +5495,23 @@ int wlan_hdd_cfg80211_start_bss(struct hdd_adapter *adapter,
 	if ((0 == conc_rule1) ||
 	    (conc_rule1 && (QDF_SAP_MODE == adapter->device_mode)))
 		config->cc_switch_mode = mcc_to_scc_switch;
+
+	/*
+	 * Without DBS, force SCC moves the SAP to the STA channel even when
+	 * the STA is on the other band. Keep a SAP that hostapd limited to
+	 * one band (ACS on 2.4 GHz or 5 GHz only, e.g. the Settings "Extend
+	 * compatibility" hotspot) on that band: SCC inside the band and MCC
+	 * across bands, as gWlanMccToSccSwitchMode=6 does. A SAP for any
+	 * band still follows the STA.
+	 */
+	if (config->cc_switch_mode ==
+	    QDF_MCC_TO_SCC_SWITCH_FORCE_WITHOUT_DISCONNECTION &&
+	    config->acs_cfg.acs_mode &&
+	    config->acs_cfg.band != QCA_ACS_MODE_IEEE80211ANY) {
+		hdd_info("SAP band %d set by ACS: force SCC only inside it",
+			 config->acs_cfg.band);
+		config->cc_switch_mode = QDF_MCC_TO_SCC_WITH_PREFERRED_BAND;
+	}
 #endif
 
 	if (!(ssid && qdf_str_len(PRE_CAC_SSID) == ssid_len &&
