@@ -2495,7 +2495,13 @@ int smblib_set_prop_system_temp_level(struct smb_charger *chg,
 #if defined(CONFIG_MACH_XIAOMI_WHYRED)
 	else if ((hwc_check_india == 0) && (chg->system_temp_level <= 2))
 		vote(chg->pl_disable_votable, THERMAL_DAEMON_VOTER,false,0);
-#elif defined(CONFIG_MACH_XIAOMI_TULIP)
+#elif defined(CONFIG_MACH_XIAOMI_TULIP) || defined(CONFIG_MACH_XIAOMI_WAYNE)
+	/*
+	 * Keep the SMB1351 sharing the current at levels 1-2 (2.0/1.8 A),
+	 * with the screen on or off, as the tulip board does. The level
+	 * still caps the total charge current; splitting it between the
+	 * two chargers only moves half of the buck losses off the PM660.
+	 */
 	else if (chg->system_temp_level <= 2)
 		vote(chg->pl_disable_votable, THERMAL_DAEMON_VOTER,false,0);
 #endif
