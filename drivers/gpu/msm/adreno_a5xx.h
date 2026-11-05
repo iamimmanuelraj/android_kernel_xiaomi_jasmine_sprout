@@ -134,8 +134,25 @@ void a5xx_crashdump_init(struct adreno_device *adreno_dev);
 
 void a5xx_hwcg_set(struct adreno_device *adreno_dev, bool on);
 
-#define A5XX_CP_RB_CNTL_DEFAULT ((1 << 27) | ((ilog2(4) << 8) & 0x1F00) | \
+#define A5XX_CP_RB_CNTL_DEFAULT (((ilog2(4) << 8) & 0x1F00) | \
 		(ilog2(KGSL_RB_DWORDS >> 1) & 0x3F))
+/* CP_RB_CNTL bit 27: the CP stops writing the RPTR shadow */
+#define A5XX_CP_RB_CNTL_NO_UPDATE BIT(27)
+
+/*
+ * First PFP microcode whose CP_WHERE_AM_I and CP_CONTEXT_SWITCH_YIELD
+ * handlers report the RPTR into the privileged scratch buffer. Older
+ * microcode keeps the unprivileged scratch buffer and the RPTR shadow.
+ */
+#define A5XX_PFP_PRIV_SCRATCH_VERSION 0x5ff114
+
+static inline unsigned int a5xx_cp_rb_cntl(struct adreno_device *adreno_dev)
+{
+	if (adreno_use_where_am_i(adreno_dev))
+		return A5XX_CP_RB_CNTL_DEFAULT | A5XX_CP_RB_CNTL_NO_UPDATE;
+
+	return A5XX_CP_RB_CNTL_DEFAULT;
+}
 /* GPMU interrupt multiplexor */
 #define FW_INTR_INFO			(0)
 #define LLM_ACK_ERR_INTR		(1)

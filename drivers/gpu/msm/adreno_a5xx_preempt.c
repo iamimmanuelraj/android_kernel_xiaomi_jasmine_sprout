@@ -489,6 +489,12 @@ void a5xx_preemption_start(struct adreno_device *adreno_dev)
 			PREEMPT_RECORD(rptr), 0);
 		kgsl_sharedmem_writel(device, &rb->preemption_desc,
 			PREEMPT_RECORD(wptr), 0);
+		/* The scratch buffer and CP_RB_CNTL depend on the PFP */
+		kgsl_sharedmem_writel(device, &rb->preemption_desc,
+			PREEMPT_RECORD(cntl), a5xx_cp_rb_cntl(adreno_dev));
+		kgsl_sharedmem_writeq(device, &rb->preemption_desc,
+			PREEMPT_RECORD(rptr_addr),
+			SCRATCH_RPTR_GPU_ADDR(device, rb->id));
 
 		adreno_ringbuffer_set_pagetable(rb,
 			device->mmu.defaultpagetable);
@@ -515,7 +521,7 @@ static int a5xx_preemption_ringbuffer_init(struct adreno_device *adreno_dev,
 	kgsl_sharedmem_writel(device, &rb->preemption_desc,
 		PREEMPT_RECORD(data), 0);
 	kgsl_sharedmem_writel(device, &rb->preemption_desc,
-		PREEMPT_RECORD(cntl), A5XX_CP_RB_CNTL_DEFAULT);
+		PREEMPT_RECORD(cntl), a5xx_cp_rb_cntl(adreno_dev));
 	kgsl_sharedmem_writel(device, &rb->preemption_desc,
 		PREEMPT_RECORD(rptr), 0);
 	kgsl_sharedmem_writel(device, &rb->preemption_desc,

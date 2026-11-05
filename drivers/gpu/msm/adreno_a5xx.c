@@ -2016,7 +2016,7 @@ static int a5xx_rb_start(struct adreno_device *adreno_dev)
 	 */
 
 	adreno_writereg(adreno_dev, ADRENO_REG_CP_RB_CNTL,
-		A5XX_CP_RB_CNTL_DEFAULT);
+		a5xx_cp_rb_cntl(adreno_dev));
 
 	adreno_writereg64(adreno_dev, ADRENO_REG_CP_RB_BASE,
 			ADRENO_REG_CP_RB_BASE_HI, rb->buffer_desc.gpuaddr);
@@ -2080,6 +2080,41 @@ done:
  * a5xx_microcode_read() - Read microcode
  * @adreno_dev: Pointer to adreno device
  */
+/*
+ * a5xx_check_scratch_priv() - Pick the scratch buffer for the PFP microcode
+ * @adreno_dev: Pointer to adreno device
+ *
+ * The privileged scratch buffer needs PFP microcode that reports the RPTR
+ * from CP_WHERE_AM_I and CP_CONTEXT_SWITCH_YIELD. With older microcode,
+ * swap in the unprivileged scratch buffer and keep the CP RPTR shadow on.
+ * This runs once, before the first ringbuffer start.
+ */
+static void a5xx_check_scratch_priv(struct adreno_device *adreno_dev)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct adreno_firmware *pfp_fw = ADRENO_FW(adreno_dev, ADRENO_FW_PFP);
+
+	if (test_bit(ADRENO_DEVICE_LEGACY_RPTR, &adreno_dev->priv) ||
+			!adreno_dev->scratch_legacy.size)
+		return;
+
+	if (pfp_fw->version >= A5XX_PFP_PRIV_SCRATCH_VERSION) {
+		dev_info(device->dev,
+			"PFP 0x%x: privileged scratch buffer\n",
+			pfp_fw->version);
+		return;
+	}
+
+	dev_warn(device->dev,
+		"PFP 0x%x is older than 0x%x: unprivileged scratch buffer\n",
+		pfp_fw->version, A5XX_PFP_PRIV_SCRATCH_VERSION);
+
+	swap(device->scratch, adreno_dev->scratch_legacy);
+	kgsl_sharedmem_set(device, &device->scratch, 0, 0,
+			device->scratch.size);
+	set_bit(ADRENO_DEVICE_LEGACY_RPTR, &adreno_dev->priv);
+}
+
 static int a5xx_microcode_read(struct adreno_device *adreno_dev)
 {
 	int ret;
@@ -2100,6 +2135,8 @@ static int a5xx_microcode_read(struct adreno_device *adreno_dev)
 		if (ret)
 			return ret;
 	}
+
+	a5xx_check_scratch_priv(adreno_dev);
 
 	ret = _load_gpmu_firmware(adreno_dev);
 	if (ret)

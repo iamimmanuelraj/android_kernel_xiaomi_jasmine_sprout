@@ -527,6 +527,12 @@ struct adreno_device {
 	unsigned long pwrctrl_flag;
 
 	struct kgsl_memdesc profile_buffer;
+	/*
+	 * @scratch_legacy: Unprivileged scratch buffer that replaces
+	 * device->scratch on a5xx when the PFP microcode is too old for
+	 * the privileged one
+	 */
+	struct kgsl_memdesc scratch_legacy;
 	unsigned int profile_index;
 	struct kgsl_memdesc pwrup_reglist;
 	const struct firmware *lm_fw;
@@ -584,6 +590,8 @@ struct adreno_device {
  * @ADRENO_DEVICE_GPMU_INITIALIZED - Set if GPMU firmware initialization succeed
  * @ADRENO_DEVICE_ISDB_ENABLED - Set if the Integrated Shader DeBugger is
  * attached and enabled
+ * @ADRENO_DEVICE_LEGACY_RPTR - Set if the microcode cannot report the RPTR
+ * into a privileged scratch buffer, so the CP RPTR shadow is used instead
  * @ADRENO_DEVICE_CACHE_FLUSH_TS_SUSPENDED - Set if a CACHE_FLUSH_TS irq storm
  * is in progress
  */
@@ -603,6 +611,7 @@ enum adreno_device_flags {
 	ADRENO_DEVICE_ISDB_ENABLED = 12,
 	ADRENO_DEVICE_CACHE_FLUSH_TS_SUSPENDED = 13,
 	ADRENO_DEVICE_CORESIGHT_CX = 14,
+	ADRENO_DEVICE_LEGACY_RPTR = 15,
 };
 
 /**
@@ -1589,6 +1598,23 @@ static inline bool adreno_is_preemption_enabled(
 				struct adreno_device *adreno_dev)
 {
 	return test_bit(ADRENO_DEVICE_PREEMPTION, &adreno_dev->priv);
+}
+
+/**
+ * adreno_use_where_am_i() - Check if the RPTR comes from CP_WHERE_AM_I
+ * @adreno_dev: Pointer to the adreno device
+ *
+ * True when the scratch buffer is privileged and the CP RPTR shadow is off,
+ * so the GPU must report the RPTR with CP_WHERE_AM_I (or with
+ * CP_CONTEXT_SWITCH_YIELD when preemption is on). APRIV targets and a3xx
+ * do not need it, and neither do a5xx targets whose PFP microcode is too
+ * old for it (ADRENO_DEVICE_LEGACY_RPTR).
+ */
+static inline bool adreno_use_where_am_i(struct adreno_device *adreno_dev)
+{
+	return !adreno_is_a3xx(adreno_dev) &&
+		!ADRENO_FEATURE(adreno_dev, ADRENO_APRIV) &&
+		!test_bit(ADRENO_DEVICE_LEGACY_RPTR, &adreno_dev->priv);
 }
 /**
  * adreno_ctx_get_rb() - Return the ringbuffer that a context should
