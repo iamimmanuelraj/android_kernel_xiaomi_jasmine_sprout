@@ -20,6 +20,9 @@
 #include "fg-core.h"
 
 extern int hwc_check_global;
+#ifdef CONFIG_MACH_LONGCHEER
+extern bool is_poweroff_charge;
+#endif
 #ifdef CONFIG_MACH_XIAOMI_WHYRED
 #define LCT_JEITA_CCC_AUTO_ADJUST
 #endif
@@ -2072,6 +2075,18 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 		return rc;
 	}
 	usb_online = (bool)pval.intval;
+#ifdef CONFIG_MACH_LONGCHEER
+	/*
+	 * The usb supply reads an unidentified (Unknown) source as offline in
+	 * a normal boot (qpnp-smb2, like stock). Match it here: with no
+	 * charger online, a battery reading "Charging" makes Android say
+	 * "Charging wirelessly" (seen on the loose USB-C port: Type-C
+	 * "Nothing attached", VBUS present, 75 mA input limit).
+	 */
+	if (!is_poweroff_charge &&
+	    chg->real_charger_type == POWER_SUPPLY_TYPE_UNKNOWN)
+		usb_online = false;
+#endif
 
 	rc = smblib_get_prop_dc_online(chg, &pval);
 	if (rc < 0) {
