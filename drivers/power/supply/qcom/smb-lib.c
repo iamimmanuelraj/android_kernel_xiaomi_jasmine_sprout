@@ -2097,13 +2097,26 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 	dc_online = (bool)pval.intval;
 
 #ifdef CONFIG_MACH_LONGCHEER
-	rc = smblib_get_prop_batt_health(chg, &pval);
+	/*
+	 * Only the JEITA warm/hot state is needed below, so read the
+	 * temperature bits directly. smblib_get_prop_batt_health() takes the
+	 * fv_votable lock when the BAT_OV bit is set, and this function is
+	 * called from pl_fv_vote_callback() with that lock already held
+	 * (after a JEITA float-voltage restore): a self-deadlock that hangs
+	 * status_change_work, healthd and smb2_shutdown() on reboot.
+	 */
+	rc = smblib_read(chg, BATTERY_CHARGER_STATUS_2_REG, &stat);
 	if (rc < 0) {
-		smblib_err(chg, "Couldn't get batt health property rc=%d\n",
+		smblib_err(chg, "Couldn't read BATTERY_CHARGER_STATUS_2 rc=%d\n",
 			rc);
 		return rc;
 	}
-	batt_health = pval.intval;
+	if (stat & BAT_TEMP_STATUS_TOO_HOT_BIT)
+		batt_health = POWER_SUPPLY_HEALTH_OVERHEAT;
+	else if (stat & BAT_TEMP_STATUS_HOT_SOFT_LIMIT_BIT)
+		batt_health = POWER_SUPPLY_HEALTH_WARM;
+	else
+		batt_health = POWER_SUPPLY_HEALTH_GOOD;
 #endif
 
 	rc = smblib_read(chg, BATTERY_CHARGER_STATUS_1_REG, &stat);
