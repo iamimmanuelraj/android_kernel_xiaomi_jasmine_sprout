@@ -1903,9 +1903,10 @@ static int hfi_process_session_abort_done(u32 device_id,
 
 static int hfi_process_session_get_seq_hdr_done(
 		u32 device_id,
-		struct hfi_msg_session_get_sequence_header_done_packet *pkt,
+		void *_pkt,
 		struct msm_vidc_cb_info *info)
 {
+	struct hfi_msg_session_get_sequence_header_done_packet *pkt = _pkt;
 	struct msm_vidc_cb_data_done data_done = {0};
 
 	if (!pkt || pkt->size !=
@@ -2084,7 +2085,7 @@ int hfi_process_msg_packet(u32 device_id, struct vidc_hal_msg_pkt_hdr *msg_hdr,
 		pkt_func = (pkt_func_def)hfi_process_sys_rel_resource_done;
 		break;
 	case HFI_MSG_SESSION_GET_SEQUENCE_HEADER_DONE:
-		pkt_func = (pkt_func_def) hfi_process_session_get_seq_hdr_done;
+		pkt_func = (pkt_func_def)hfi_process_session_get_seq_hdr_done;
 		break;
 	case HFI_MSG_SESSION_RELEASE_BUFFERS_DONE:
 		pkt_func = (pkt_func_def)hfi_process_session_rel_buf_done;
