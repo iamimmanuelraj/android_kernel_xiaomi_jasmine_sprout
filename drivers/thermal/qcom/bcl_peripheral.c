@@ -638,6 +638,15 @@ static void bcl_vbat_init(struct platform_device *pdev,
 		struct bcl_peripheral_data *vbat, enum bcl_dev_type type)
 {
 	mutex_init(&vbat->state_trans_lock);
+	/*
+	 * VBAT_MIN reads BCL_VBAT_NO_READING until the comparator has seen the
+	 * battery below its threshold, and the read returns last_val then.
+	 * Starting at 0 mV made every low-voltage zone (tracks-low) trip from
+	 * boot and isolate the gold cluster until the first real reading,
+	 * which on jasmine may never come. Start at the top of the range.
+	 */
+	vbat->last_val = BCL_VBAT_NO_READING;
+	convert_adc_to_vbat_val(&vbat->last_val);
 	switch (type) {
 	case BCL_LOW_VBAT:
 		bcl_fetch_trip(pdev, BCL_VBAT_INT, vbat, bcl_handle_vbat);
