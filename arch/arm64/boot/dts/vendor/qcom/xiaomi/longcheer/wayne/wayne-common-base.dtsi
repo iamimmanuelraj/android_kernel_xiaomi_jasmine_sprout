@@ -45,6 +45,18 @@
 			= <2900000 2000000 1800000 1500000 1000000 500000 100000>;
 };
 
+&i2c_2 {
+	smb1351-charger@1d {
+		/*
+		 * The SMB1351 output reaches the battery through the PM660
+		 * BATFET, so the PM660 regulates the total battery current.
+		 * Without this flag the PL driver gives the PM660 only
+		 * total - slave, and the battery gets just that share.
+		 */
+		qcom,stacked-batfet;
+	};
+};
+
 &pm660_fg {
 	qcom,fg-recharge-voltage = <4340>;
 };
