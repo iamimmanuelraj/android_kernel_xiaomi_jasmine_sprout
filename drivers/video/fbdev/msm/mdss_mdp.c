@@ -5424,10 +5424,18 @@ static int mdss_mdp_pm_resume(struct device *dev)
 	 * It is possible that the runtime status of the mdp device may
 	 * have been active when the system was suspended. Reset the runtime
 	 * status to suspended state after a complete system resume.
+	 *
+	 * Skip the reset while a child device is still runtime-active: a
+	 * parent must not be marked suspended under an active child, and
+	 * pm_runtime_enable() then warns on every resume (seen in off-mode
+	 * charging).
 	 */
-	pm_runtime_disable(dev);
-	pm_runtime_set_suspended(dev);
-	pm_runtime_enable(dev);
+	if (dev->power.ignore_children ||
+	    !atomic_read(&dev->power.child_count)) {
+		pm_runtime_disable(dev);
+		pm_runtime_set_suspended(dev);
+		pm_runtime_enable(dev);
+	}
 
 	return mdss_mdp_resume_sub(mdata);
 }
