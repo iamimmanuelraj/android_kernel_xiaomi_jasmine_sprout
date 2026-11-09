@@ -2611,6 +2611,12 @@ static void smb2_create_debugfs(struct smb2 *chip)
 			       &__debug_mask);
 	if (IS_ERR_OR_NULL(file))
 		pr_err("Failed to create debug_mask rc=%ld\n", (long)file);
+
+	/* OTG experiments: see OTG_DBG_* in smb-lib.h */
+	debugfs_create_x32("otg_dbg_flags", 0600, chip->dfs_root,
+			   &chip->chg.otg_dbg_flags);
+	debugfs_create_u32("otg_cl_ua", 0600, chip->dfs_root,
+			   (u32 *)&chip->chg.otg_cl_ua);
 }
 
 #else

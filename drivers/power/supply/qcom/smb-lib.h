@@ -348,6 +348,8 @@ struct smb_charger {
 	int			vconn_attempts;
 	int			default_icl_ua;
 	int			otg_cl_ua;
+	/* debugfs charger/otg_dbg_flags, OTG experiments (0 = stock path) */
+	u32			otg_dbg_flags;
 	bool			uusb_apsd_rerun_done;
 	bool			pd_hard_reset;
 	bool			typec_present;
@@ -569,6 +571,10 @@ int smblib_get_prop_from_bms(struct smb_charger *chg,
 				union power_supply_propval *val);
 int smblib_set_prop_pr_swap_in_progress(struct smb_charger *chg,
 				const union power_supply_propval *val);
+#define OTG_DBG_NO_WA		BIT(0)	/* plain CMD_OTG enable at otg_cl_ua */
+#define OTG_DBG_STAT_HIGH	BIT(1)	/* drive STAT high while OTG is on */
+#define OTG_DBG_KEEP_MIN_CL	BIT(2)	/* WA: keep the soft-start limit */
+
 int smblib_stat_sw_override_cfg(struct smb_charger *chg, bool override);
 void smblib_usb_typec_change(struct smb_charger *chg);
 int smblib_toggle_stat(struct smb_charger *chg, int reset);

@@ -1705,6 +1705,11 @@ static int smblib_enable_otg_wa(struct smb_charger *chg)
 			}
 
 			if (stat & BOOST_SOFTSTART_DONE_BIT) {
+				smblib_dbg(chg, PR_OTG,
+					"soft start done at %duA, OTG_STATUS 0x%02x after %d polls\n",
+					otg_current[i], stat, retry_count);
+				if (chg->otg_dbg_flags & OTG_DBG_KEEP_MIN_CL)
+					break;
 				rc = smblib_set_charge_param(chg,
 					&chg->param.otg_cl, chg->otg_cl_ua);
 				if (rc < 0) {
@@ -1760,13 +1765,30 @@ static int _smblib_vbus_regulator_enable(struct regulator_dev *rdev)
 		return rc;
 	}
 
-	smblib_dbg(chg, PR_OTG, "enabling OTG\n");
+	smblib_dbg(chg, PR_OTG, "enabling OTG (dbg flags 0x%x, cl %duA)\n",
+		   chg->otg_dbg_flags, chg->otg_cl_ua);
 
-	if ((chg->wa_flags & OTG_WA) && (!chg->reddragon_ipc_wa)) {
+	if (chg->otg_dbg_flags & OTG_DBG_STAT_HIGH) {
+		rc = smblib_masked_write(chg, STAT_CFG_REG,
+			STAT_SW_OVERRIDE_CFG_BIT | STAT_SW_OVERRIDE_VALUE_BIT,
+			STAT_SW_OVERRIDE_CFG_BIT | STAT_SW_OVERRIDE_VALUE_BIT);
+		if (rc < 0)
+			smblib_err(chg, "Couldn't drive STAT high rc=%d\n", rc);
+	}
+
+	if ((chg->wa_flags & OTG_WA) && (!chg->reddragon_ipc_wa) &&
+	    !(chg->otg_dbg_flags & OTG_DBG_NO_WA)) {
 		rc = smblib_enable_otg_wa(chg);
 		if (rc < 0)
 			smblib_err(chg, "Couldn't enable OTG rc=%d\n", rc);
 	} else {
+		if (chg->otg_dbg_flags & OTG_DBG_NO_WA) {
+			rc = smblib_set_charge_param(chg, &chg->param.otg_cl,
+						     chg->otg_cl_ua);
+			if (rc < 0)
+				smblib_err(chg, "Couldn't set otg limit rc=%d\n",
+					   rc);
+		}
 		rc = smblib_write(chg, CMD_OTG_REG, OTG_EN_BIT);
 		if (rc < 0)
 			smblib_err(chg, "Couldn't enable OTG rc=%d\n", rc);
@@ -1827,6 +1849,10 @@ static int _smblib_vbus_regulator_disable(struct regulator_dev *rdev)
 		smblib_err(chg, "Couldn't disable OTG regulator rc=%d\n", rc);
 		return rc;
 	}
+
+	if (chg->otg_dbg_flags & OTG_DBG_STAT_HIGH)
+		smblib_masked_write(chg, STAT_CFG_REG,
+			STAT_SW_OVERRIDE_CFG_BIT | STAT_SW_OVERRIDE_VALUE_BIT, 0);
 
 	smblib_dbg(chg, PR_OTG, "start 1 in 8 mode\n");
 	rc = smblib_masked_write(chg, OTG_ENG_OTG_CFG_REG,
