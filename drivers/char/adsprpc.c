@@ -1836,13 +1836,23 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 			continue;
 		if (ctx->maps[i])
 			continue;
-		if (ctx->overps[oix]->offset == 0)
+		if (ctx->overps[oix]->offset == 0) {
+			/* the user picks these lengths: do not let the sum wrap */
+			VERIFY(err, copylen <= SIZE_MAX - (BALIGN - 1));
+			if (err) {
+				err = -EFAULT;
+				goto bail;
+			}
 			copylen = ALIGN(copylen, BALIGN);
+		}
 		mstart = ctx->overps[oix]->mstart;
 		mend = ctx->overps[oix]->mend;
-		VERIFY(err, (mend - mstart) <= LONG_MAX);
-		if (err)
+		VERIFY(err, (mend - mstart) <= LONG_MAX &&
+			(mend - mstart) <= SIZE_MAX - copylen);
+		if (err) {
+			err = -EFAULT;
 			goto bail;
+		}
 		copylen += mend - mstart;
 	}
 	ctx->used = copylen;
