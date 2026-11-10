@@ -511,7 +511,7 @@ static int _iommu_map_sg_sync_pc(struct kgsl_pagetable *pt,
 {
 	struct kgsl_device *device = KGSL_MMU_DEVICE(pt->mmu);
 	struct kgsl_iommu_pt *iommu_pt = pt->priv;
-	size_t mapped;
+	ssize_t mapped;
 
 	_iommu_sync_mmu_pc(true);
 
@@ -519,10 +519,15 @@ static int _iommu_map_sg_sync_pc(struct kgsl_pagetable *pt,
 
 	_iommu_sync_mmu_pc(false);
 
-	if (mapped == 0) {
+	/*
+	 * arm_smmu_map_sg() returns a negative errno (in a size_t) when it
+	 * fails and has already undone the partial mapping: treat that as a
+	 * failure too, not as a huge successful mapping.
+	 */
+	if (mapped <= 0) {
 		dev_err(device->dev, "map sg err: 0x%016llX, %d, %x, %zd\n",
 			addr, nents, flags, mapped);
-		return  -ENODEV;
+		return mapped ? (int)mapped : -ENODEV;
 	}
 
 	return 0;
