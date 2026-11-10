@@ -779,6 +779,14 @@ static int fastrpc_mmap_find(struct fastrpc_file *fl, int fd,
 
 	if ((va + len) < va)
 		return -EOVERFLOW;
+	/*
+	 * Global (heap) maps never come from the process-specific list:
+	 * reusing a process map as a global one lets it be freed from the
+	 * global list while the process still uses it.
+	 */
+	if (mflags == ADSP_MMAP_HEAP_ADDR ||
+			mflags == ADSP_MMAP_REMOTE_HEAP_ADDR)
+		return -EFAULT;
 
 	hlist_for_each_entry_safe(map, n, &fl->maps, hn) {
 		if (va >= map->va &&
