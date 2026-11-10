@@ -1466,11 +1466,15 @@ static QDF_STATUS util_scan_parse_mbssid(struct wlan_objmgr_pdev *pdev,
 		if (!tmp)
 			break;
 
-		mbssid_info.profile_count = 1 << tmp[2];
-		mbssid_end_pos = tmp + tmp[1] + 2;
-		/* Skip Element ID, Len, MaxBSSID Indicator */
+		/*
+		 * Check the length before reading the MaxBSSID Indicator
+		 * (tmp[2]): it is mandatory, and a profile needs at least
+		 * 4 more bytes. Skip Element ID, Len, MaxBSSID Indicator.
+		 */
 		if (tmp[1] < 4)
 			break;
+		mbssid_info.profile_count = 1 << tmp[2];
+		mbssid_end_pos = tmp + tmp[1] + 2;
 		for (subelement = tmp + 3; subelement < mbssid_end_pos - 1;
 		     subelement += 2 + subelement[1]) {
 			subie_len = subelement[1];
@@ -1588,7 +1592,8 @@ util_scan_parse_beacon_frame(struct wlan_objmgr_pdev *pdev,
 
 	mbssid_ie = util_scan_find_ie(WLAN_ELEMID_MULTIPLE_BSSID,
 				      (uint8_t *)&bcn->ie, ie_len);
-	if (mbssid_ie) {
+	/* the MaxBSSID Indicator is mandatory: ignore a zero-length element */
+	if (mbssid_ie && mbssid_ie[1]) {
 		qdf_mem_copy(&mbssid_info.trans_bssid,
 			     hdr->i_addr3, QDF_MAC_ADDR_SIZE);
 		mbssid_info.profile_count = 1 << mbssid_ie[2];
