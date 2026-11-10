@@ -1908,6 +1908,21 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
 			}
 			pages[idx].addr = map->phys + offset;
 			pages[idx].size = num << PAGE_SHIFT;
+			/*
+			 * The page range sent to the DSP must stay inside the
+			 * mapped buffer (FASTRPC_ATTR_NOVA had no check, and an
+			 * unaligned buffer can round up past the end of the map).
+			 */
+			VERIFY(err, pages[idx].addr <= U64_MAX - pages[idx].size &&
+				pages[idx].addr + pages[idx].size <=
+					map->phys + map->size);
+			if (err) {
+				err = -EFAULT;
+				pr_err("adsprpc: page range 0x%llx+0x%llx outside map 0x%llx+0x%zx fd %d\n",
+					pages[idx].addr, pages[idx].size, map->phys,
+					map->size, map->fd);
+				goto bail;
+			}
 		}
 		rpra[i].buf.pv = buf;
 	}
