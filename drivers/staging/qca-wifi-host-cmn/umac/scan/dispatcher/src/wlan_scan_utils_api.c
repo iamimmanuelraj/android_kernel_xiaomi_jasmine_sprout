@@ -1325,12 +1325,41 @@ static void util_gen_new_bssid(uint8_t *bssid, uint8_t max_bssid,
 	}
 }
 
+/* append one IE to new_ie, failing instead of writing past its end */
+static bool util_gen_ie_append(uint8_t **pos, const uint8_t *end,
+			       const uint8_t *src)
+{
+	size_t len = src[1] + 2;
+
+	if (len > (size_t)(end - *pos))
+		return false;
+	qdf_mem_copy(*pos, src, len);
+	*pos += len;
+	return true;
+}
+
+/* true when a whole IE (header and body) starts at p and ends by end */
+static bool util_gen_ie_fits(const uint8_t *p, const uint8_t *end)
+{
+	return end - p >= 2 && end - p >= p[1] + 2;
+}
+
+/*
+ * Build the IEs of a non-transmitted BSS from the transmitted beacon's IEs
+ * (ie) and one MBSSID profile (subelement) into new_ie (new_ie_size bytes).
+ * Every read stays inside ie/subelement and every write inside new_ie
+ * (CVE-2024-33050 and an unchecked copy into the fixed MAX_IE_LEN buffer);
+ * a profile that does not fit is dropped (returns 0).
+ */
 static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 				uint8_t *subelement,
-				size_t subie_len, uint8_t *new_ie)
+				size_t subie_len, uint8_t *new_ie,
+				size_t new_ie_size)
 {
 	uint8_t *pos, *tmp;
 	const uint8_t *tmp_old, *tmp_new;
+	const uint8_t *ie_end = ie + ielen, *new_end = new_ie + new_ie_size;
+	const uint8_t *sub_end;
 	uint8_t *sub_copy;
 
 	/* copy subelement as we need to change its content to
@@ -1340,15 +1369,14 @@ static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 	if (!sub_copy)
 		return 0;
 	qdf_mem_copy(sub_copy, subelement, subie_len);
+	sub_end = sub_copy + subie_len;
 
 	pos = &new_ie[0];
 
 	/* new ssid */
 	tmp_new = util_scan_find_ie(WLAN_ELEMID_SSID, sub_copy, subie_len);
-	if (tmp_new) {
-		qdf_mem_copy(pos, tmp_new, tmp_new[1] + 2);
-		pos += (tmp_new[1] + 2);
-	}
+	if (tmp_new && !util_gen_ie_append(&pos, new_end, tmp_new))
+		goto fail;
 
 	/* go through IEs in ie (skip SSID) and subelement,
 	 * merge them into new_ie
@@ -1356,7 +1384,7 @@ static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 	tmp_old = util_scan_find_ie(WLAN_ELEMID_SSID, ie, ielen);
 	tmp_old = (tmp_old) ? tmp_old + tmp_old[1] + 2 : ie;
 
-	while (tmp_old + tmp_old[1] + 2 - ie <= ielen) {
+	while (util_gen_ie_fits(tmp_old, ie_end)) {
 		if (tmp_old[0] == 0) {
 			tmp_old++;
 			continue;
@@ -1366,10 +1394,9 @@ static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 				subie_len);
 		if (!tmp) {
 			/* ie in old ie but not in subelement */
-			if (tmp_old[0] != WLAN_ELEMID_MULTIPLE_BSSID) {
-				qdf_mem_copy(pos, tmp_old, tmp_old[1] + 2);
-				pos += tmp_old[1] + 2;
-			}
+			if (tmp_old[0] != WLAN_ELEMID_MULTIPLE_BSSID &&
+			    !util_gen_ie_append(&pos, new_end, tmp_old))
+				goto fail;
 		} else {
 			/* ie in transmitting ie also in subelement,
 			 * copy from subelement and flag the ie in subelement
@@ -1378,28 +1405,26 @@ static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 			 * determine if they are the same ie.
 			 */
 			if (tmp_old[0] == WLAN_ELEMID_VENDOR) {
-				if (!qdf_mem_cmp(tmp_old + 2, tmp + 2, 5)) {
+				if (tmp_old[1] >= 5 && tmp[1] >= 5 &&
+				    !qdf_mem_cmp(tmp_old + 2, tmp + 2, 5)) {
 					/* same vendor ie, copy from
 					 * subelement
 					 */
-					qdf_mem_copy(pos, tmp, tmp[1] + 2);
-					pos += tmp[1] + 2;
+					if (!util_gen_ie_append(&pos, new_end,
+								tmp))
+						goto fail;
 					tmp[0] = 0xff;
-				} else {
-					qdf_mem_copy(pos, tmp_old,
-						     tmp_old[1] + 2);
-					pos += tmp_old[1] + 2;
+				} else if (!util_gen_ie_append(&pos, new_end,
+							       tmp_old)) {
+					goto fail;
 				}
 			} else {
 				/* copy ie from subelement into new ie */
-				qdf_mem_copy(pos, tmp, tmp[1] + 2);
-				pos += tmp[1] + 2;
+				if (!util_gen_ie_append(&pos, new_end, tmp))
+					goto fail;
 				tmp[0] = 0xff;
 			}
 		}
-
-		if (tmp_old + tmp_old[1] + 2 - ie == ielen)
-			break;
 
 		tmp_old += tmp_old[1] + 2;
 	}
@@ -1408,21 +1433,24 @@ static uint32_t util_gen_new_ie(uint8_t *ie, uint32_t ielen,
 	 * copied to new ie, skip ssid, capability, bssid-index ie
 	 */
 	tmp_new = sub_copy;
-	while (tmp_new + tmp_new[1] + 2 - sub_copy <= subie_len) {
+	while (util_gen_ie_fits(tmp_new, sub_end)) {
 		if (!(tmp_new[0] == WLAN_ELEMID_NONTX_BSSID_CAP ||
 		      tmp_new[0] == WLAN_ELEMID_SSID ||
 		      tmp_new[0] == WLAN_ELEMID_MULTI_BSSID_IDX ||
-		      tmp_new[0] == 0xff)) {
-			qdf_mem_copy(pos, tmp_new, tmp_new[1] + 2);
-			pos += tmp_new[1] + 2;
-		}
-		if (tmp_new + tmp_new[1] + 2 - sub_copy == subie_len)
-			break;
+		      tmp_new[0] == 0xff) &&
+		    !util_gen_ie_append(&pos, new_end, tmp_new))
+			goto fail;
 		tmp_new += tmp_new[1] + 2;
 	}
 
 	qdf_mem_free(sub_copy);
 	return pos - new_ie;
+
+fail:
+	scm_debug_rl("MBSSID profile IEs do not fit in %zu bytes, dropped",
+		     new_ie_size);
+	qdf_mem_free(sub_copy);
+	return 0;
 }
 
 static QDF_STATUS util_scan_parse_mbssid(struct wlan_objmgr_pdev *pdev,
@@ -1509,7 +1537,8 @@ static QDF_STATUS util_scan_parse_mbssid(struct wlan_objmgr_pdev *pdev,
 			util_gen_new_bssid(bssid, tmp[2], mbssid_index_ie[2],
 					   new_bssid);
 			new_ie_len = util_gen_new_ie(ie, ielen, subelement + 2,
-						     subie_len, new_ie);
+						     subie_len, new_ie,
+						     MAX_IE_LEN);
 			if (!new_ie_len)
 				continue;
 
