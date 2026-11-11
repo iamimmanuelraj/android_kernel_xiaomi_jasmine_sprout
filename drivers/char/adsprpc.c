@@ -2735,6 +2735,16 @@ static int fastrpc_init_process(struct fastrpc_file *fl,
 			mutex_unlock(&fl->map_mutex);
 			if (err)
 				goto bail;
+			/*
+			 * The shell file goes to the DSP only through its map:
+			 * without one, get_args() would copy it with kernel=1,
+			 * i.e. read the user pointer outside the uaccess helpers.
+			 */
+			VERIFY(err, file != NULL);
+			if (err) {
+				err = -EINVAL;
+				goto bail;
+			}
 		}
 		inbuf.pageslen = 1;
 
@@ -2767,7 +2777,8 @@ static int fastrpc_init_process(struct fastrpc_file *fl,
 		ra[1].buf.len = inbuf.namelen;
 		fds[1] = -1;
 
-		ra[2].buf.pv = (void *)init->file;
+		/* no user pointer in a kernel invoke when there is no file */
+		ra[2].buf.pv = inbuf.filelen ? (void *)init->file : NULL;
 		ra[2].buf.len = inbuf.filelen;
 		fds[2] = init->filefd;
 
