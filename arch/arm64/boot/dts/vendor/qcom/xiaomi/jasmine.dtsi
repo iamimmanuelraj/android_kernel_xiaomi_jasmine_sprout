@@ -179,3 +179,15 @@
 &pm660l_torch2 {
 	qcom,current-ma = <150>;
 };
+
+/*
+ * The flash module reports the front LED (LED3) as an open circuit from about
+ * 25 mA up (LED_STATUS1 0x20) and, with open-circuit current derating on,
+ * cuts its current: the front flash and torch gave no light above 12.5 mA.
+ * With the derating off the LED takes the full current, no fault is flagged
+ * (STATUS1 0) and the light scales with the current, so the detection is
+ * false here. Keep short-circuit and VPH droop derating.
+ */
+&flash_led {
+	/delete-property/ qcom,open-circuit-det;
+};
