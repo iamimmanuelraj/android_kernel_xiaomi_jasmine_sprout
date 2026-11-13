@@ -86,6 +86,8 @@ static struct led_classdev msm_torch_led[MAX_LED_TRIGGERS] = {
 	},
 };
 
+static bool msm_torch_classdev_done;
+
 static int32_t msm_torch_create_classdev(struct platform_device *pdev,
 				void *data)
 {
@@ -98,6 +100,19 @@ static int32_t msm_torch_create_classdev(struct platform_device *pdev,
 		pr_err("Invalid fctrl\n");
 		return -EINVAL;
 	}
+
+	/*
+	 * msm_torch_led[] is one static array, so only the first PMIC flash
+	 * device may register it. Registering it again for a second device
+	 * adds the same led_classdev to the LED list twice.
+	 */
+	if (msm_torch_classdev_done) {
+		CDBG("%s:%d torch classdevs already registered\n",
+			__func__, __LINE__);
+		return 0;
+	}
+	if (fctrl->torch_num_sources)
+		msm_torch_classdev_done = true;
 
 	for (i = 0; i < fctrl->torch_num_sources; i++) {
 		if (fctrl->torch_trigger[i]) {
