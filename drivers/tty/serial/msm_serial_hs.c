@@ -3460,6 +3460,13 @@ static int msm_hs_probe(struct platform_device *pdev)
 	msm_uport->bam_rx_ep_pipe_index =
 			pdata->bam_rx_ep_pipe_index;
 	msm_uport->wakeup.enabled = true;
+	/*
+	 * Neither IRQ is requested until msm_hs_startup(). Mark the wakeup
+	 * IRQ as freed so that the runtime PM resume from the first startup
+	 * vote does not call enable_irq() on the unrequested UART IRQ.
+	 * msm_hs_startup() clears this once it has requested the wakeup IRQ.
+	 */
+	msm_uport->wakeup.freed = true;
 
 	uport->iotype = UPIO_MEM;
 	uport->fifosize = 64;
