@@ -7913,6 +7913,12 @@ static void cpu_cgroup_attach(struct cgroup_taskset *tset)
 
 	cgroup_taskset_for_each(task, css, tset)
 		sched_move_task(task);
+
+#if defined(CONFIG_UCLAMP_TASK_GROUP) && defined(CONFIG_SCHED_WALT)
+	/* Same as schedtune_attach(): join or leave the colocation group */
+	cgroup_taskset_for_each(task, css, tset)
+		sync_cgroup_colocation(task, css_tg(css)->colocate);
+#endif
 }
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
@@ -8111,6 +8117,38 @@ static u64 cpu_uclamp_ls_read_u64(struct cgroup_subsys_state *css,
 
 	return (u64) tg->latency_sensitive;
 }
+
+#ifdef CONFIG_SCHED_WALT
+static u64 cpu_uclamp_colocate_read_u64(struct cgroup_subsys_state *css,
+					struct cftype *cft)
+{
+	return (u64) css_tg(css)->colocate;
+}
+
+/*
+ * Unlike schedtune.colocate, the flag can be changed more than once: the
+ * tasks already in the group are moved into or out of the colocation group.
+ */
+static int cpu_uclamp_colocate_write_u64(struct cgroup_subsys_state *css,
+					 struct cftype *cft, u64 colocate)
+{
+	struct task_group *tg = css_tg(css);
+	struct css_task_iter it;
+	struct task_struct *task;
+
+	if (colocate > 1)
+		return -EINVAL;
+
+	tg->colocate = !!colocate;
+
+	css_task_iter_start(css, 0, &it);
+	while ((task = css_task_iter_next(&it)))
+		sync_cgroup_colocation(task, tg->colocate);
+	css_task_iter_end(&it);
+
+	return 0;
+}
+#endif
 #endif /* CONFIG_UCLAMP_TASK_GROUP */
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
@@ -8477,6 +8515,14 @@ static struct cftype cpu_legacy_files[] = {
 		.read_u64 = cpu_uclamp_ls_read_u64,
 		.write_u64 = cpu_uclamp_ls_write_u64,
 	},
+#ifdef CONFIG_SCHED_WALT
+	{
+		.name = "uclamp.colocate",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.read_u64 = cpu_uclamp_colocate_read_u64,
+		.write_u64 = cpu_uclamp_colocate_write_u64,
+	},
+#endif
 #endif
 	{ }	/* Terminate */
 };
@@ -8664,6 +8710,14 @@ static struct cftype cpu_files[] = {
 		.read_u64 = cpu_uclamp_ls_read_u64,
 		.write_u64 = cpu_uclamp_ls_write_u64,
 	},
+#ifdef CONFIG_SCHED_WALT
+	{
+		.name = "uclamp.colocate",
+		.flags = CFTYPE_NOT_ON_ROOT,
+		.read_u64 = cpu_uclamp_colocate_read_u64,
+		.write_u64 = cpu_uclamp_colocate_write_u64,
+	},
+#endif
 #endif
 	{ }	/* terminate */
 };
