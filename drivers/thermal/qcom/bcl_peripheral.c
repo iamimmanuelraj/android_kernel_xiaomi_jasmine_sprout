@@ -419,7 +419,7 @@ static irqreturn_t bcl_handle_ibat(int irq, void *data)
 
 	mutex_lock(&perph_data->state_trans_lock);
 	if (!perph_data->irq_enabled) {
-		WARN_ON(1);
+		pr_debug("bcl irq %d before its trip was enabled, disabling\n", irq);
 		disable_irq_nosync(irq);
 		perph_data->irq_enabled = false;
 		goto exit_intr;
@@ -441,7 +441,7 @@ static irqreturn_t bcl_handle_vbat(int irq, void *data)
 
 	mutex_lock(&perph_data->state_trans_lock);
 	if (!perph_data->irq_enabled) {
-		WARN_ON(1);
+		pr_debug("bcl irq %d before its trip was enabled, disabling\n", irq);
 		disable_irq_nosync(irq);
 		perph_data->irq_enabled = false;
 		goto exit_intr;
