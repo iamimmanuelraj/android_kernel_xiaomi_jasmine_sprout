@@ -31,17 +31,11 @@
 #if defined(CONFIG_FB)
 #include <linux/notifier.h>
 #include <linux/fb.h>
-#include <linux/console.h>
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 #include <linux/earlysuspend.h>
 #endif
 
 #include "nt36xxx.h"
-
-#ifdef CONFIG_TOUCHSCREEN_NVT_BOOT_DISPLAY_CYCLE
-static struct delayed_work nvt_cycle_work;
-#endif
-
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
@@ -248,8 +242,6 @@ bool delay_gesture = false;
 bool suspend_state = false;
 #define WAKEUP_OFF 4
 #define WAKEUP_ON 5
-/* how long a gesture IRQ waits for the system resume (nvt_ts_work_func) */
-#define NVT_PM_RESUME_TIMEOUT_MS 500
 
 int nvt_gesture_switch(struct input_dev *dev, unsigned int type, unsigned int code, int value)
 {
@@ -1009,37 +1001,6 @@ static void nvt_esd_check_func(struct work_struct *work)
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
 #define POINT_DATA_LEN 65
-
-/*
- * Point data checksum, as in newer Novatek drivers (POINT_DATA_CHECKSUM): byte 65
- * makes bytes 1..65 sum to 0. A read that overlaps the firmware updating its
- * event buffer comes back with the first bytes repeated (seen in recovery on
- * jasmine: "0a 16 0a 16 28 cc ..."), which shifts every field. Frames without a
- * touch are all 0xFF and carry no checksum.
- */
-#define POINT_DATA_CHECKSUM_LEN 65
-#define POINT_DATA_READ_TRIES 3
-static unsigned int nvt_bad_frames;
-module_param_named(bad_frames, nvt_bad_frames, uint, 0444);
-static unsigned int nvt_dropped_frames;
-module_param_named(dropped_frames, nvt_dropped_frames, uint, 0444);
-
-static bool nvt_point_data_valid(const uint8_t *buf)
-{
-	uint8_t sum = 0;
-	bool all_ff = true;
-	int32_t i;
-
-	for (i = 1; i < POINT_DATA_CHECKSUM_LEN; i++) {
-		sum += buf[i];
-		if (buf[i] != 0xFF)
-			all_ff = false;
-	}
-	if (all_ff)
-		return true;
-
-	return (uint8_t)(sum + buf[POINT_DATA_CHECKSUM_LEN]) == 0;
-}
 /*******************************************************
 Description:
 	Novatek touchscreen work function.
@@ -1062,41 +1023,13 @@ static void nvt_ts_work_func(struct work_struct *work)
 #endif /* MT_PROTOCOL_B */
 	int32_t i = 0;
 	int32_t finger_cnt = 0;
-	int32_t tries = 0;
-
-#if WAKEUP_GESTURE
-	/*
-	 * i2c-msm-v2 refuses every transfer between its suspend_noirq and
-	 * resume_noirq ("calling xfer when system is suspended"). A gesture
-	 * can queue this work while the system goes down, before the IRQ is
-	 * armed for wakeup, or while it comes back up. Wait for our own
-	 * system resume callback, which runs after the parent adapter's,
-	 * instead of reading a suspended bus and losing the gesture.
-	 */
-	if (READ_ONCE(ts->dev_pm_suspend) &&
-	    !wait_for_completion_timeout(&ts->dev_pm_resume,
-					 msecs_to_jiffies(NVT_PM_RESUME_TIMEOUT_MS))) {
-		NVT_ERR("system still suspended after %d ms, event dropped\n",
-			NVT_PM_RESUME_TIMEOUT_MS);
-		enable_irq(ts->client->irq);
-		return;
-	}
-#endif
 
 	mutex_lock(&ts->lock);
 
-	for (;;) {
-		ret = CTP_I2C_READ(ts->client, I2C_FW_Address, point_data, POINT_DATA_LEN + 1);
-		if (ret < 0) {
-			NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
-			goto XFER_ERROR;
-		}
-		/* gesture frames (screen off) have their own format */
-		if (!bTouchIsAwake || nvt_point_data_valid(point_data))
-			break;
-		nvt_bad_frames++;
-		if (++tries >= POINT_DATA_READ_TRIES)
-			break;
+	ret = CTP_I2C_READ(ts->client, I2C_FW_Address, point_data, POINT_DATA_LEN + 1);
+	if (ret < 0) {
+		NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
+		goto XFER_ERROR;
 	}
 /*
 	//--- dump I2C buf ---
@@ -1122,12 +1055,6 @@ static void nvt_ts_work_func(struct work_struct *work)
 		return;
 	}
 #endif
-
-	/* still corrupt after the re-reads: drop it, the next frame follows within ms */
-	if (!nvt_point_data_valid(point_data)) {
-		nvt_dropped_frames++;
-		goto XFER_ERROR;
-	}
 
 	finger_cnt = 0;
 
@@ -1346,12 +1273,6 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
-#if WAKEUP_GESTURE
-	ts->irq_wake = false;
-	ts->dev_pm_suspend = false;
-	init_completion(&ts->dev_pm_resume);
-	complete_all(&ts->dev_pm_resume);
-#endif
 
 
 	nvt_parse_dt(&client->dev);
@@ -1496,13 +1417,11 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	if (client->irq) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 
-		/*
-		 * No IRQF_NO_SUSPEND: the gesture IRQ is a wake IRQ while the
-		 * screen is off (enable_irq_wake() in nvt_ts_suspend()), so
-		 * the PM core arms it and replays it on resume instead of
-		 * running the handler while the I2C bus is suspended.
-		 */
+#if WAKEUP_GESTURE
+		ret = request_irq(client->irq, nvt_ts_irq_handler, ts->int_trigger_type | IRQF_NO_SUSPEND, client->name, ts);
+#else
 		ret = request_irq(client->irq, nvt_ts_irq_handler, ts->int_trigger_type, client->name, ts);
+#endif
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
 			goto err_int_request_failed;
@@ -1578,11 +1497,6 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 
 	enable_irq(client->irq);
 
-#ifdef CONFIG_TOUCHSCREEN_NVT_BOOT_DISPLAY_CYCLE
-	/* fallback in case userspace never sends an unblank event */
-	schedule_delayed_work(&nvt_cycle_work, msecs_to_jiffies(60000));
-#endif
-
 	return 0;
 
 #if defined(CONFIG_FB)
@@ -1621,9 +1535,6 @@ return:
 *******************************************************/
 static int32_t nvt_ts_remove(struct i2c_client *client)
 {
-#ifdef CONFIG_TOUCHSCREEN_NVT_BOOT_DISPLAY_CYCLE
-	cancel_delayed_work_sync(&nvt_cycle_work);
-#endif
 
 
 #if defined(CONFIG_FB)
@@ -1687,19 +1598,17 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 #endif
 
-		if (!ts->irq_wake && !enable_irq_wake(ts->client->irq))
-			ts->irq_wake = true;
+		enable_irq_wake(ts->client->irq);
 
 		NVT_LOG("Enabled touch wakeup gesture\n");
 
 	}else{
 		disable_irq(ts->client->irq);
 
-#ifndef CONFIG_TOUCHSCREEN_NVT_NO_DEEPSLEEP
+
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x11;
 		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-#endif
 	}
 
 	/* release all touches */
@@ -1744,13 +1653,6 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	NVT_LOG("start\n");
 
-#if WAKEUP_GESTURE
-	/* balance nvt_ts_suspend(), or the IRQ stays a wake source */
-	if (ts->irq_wake) {
-		disable_irq_wake(ts->client->irq);
-		ts->irq_wake = false;
-	}
-#endif
 
 	nvt_bootloader_reset();
 	nvt_check_fw_reset_state(RESET_STATE_REK);
@@ -1781,40 +1683,6 @@ static int32_t nvt_ts_resume(struct device *dev)
 }
 
 
-#ifdef CONFIG_TOUCHSCREEN_NVT_BOOT_DISPLAY_CYCLE
-static bool nvt_cycle_done;
-
-static void nvt_boot_display_cycle(struct work_struct *work)
-{
-	struct fb_info *fbi = registered_fb[0];
-
-	if (nvt_cycle_done || !fbi)
-		return;
-	nvt_cycle_done = true;
-
-	NVT_LOG("display off/on cycle to start the touch controller\n");
-	/*
-	 * Same lock order as FBIOBLANK (console_lock -> lock_fb_info), but held
-	 * across the whole cycle: HWC's MSMFB_* ioctls take lock_fb_info in
-	 * do_fb_ioctl(), so they wait for the panel to come back instead of
-	 * failing with -EPERM on every frame while it is off.
-	 */
-	console_lock();
-	if (!lock_fb_info(fbi)) {
-		console_unlock();
-		return;
-	}
-	fbi->flags |= FBINFO_MISC_USEREVENT;
-	fb_blank(fbi, FB_BLANK_POWERDOWN);
-	msleep(300);
-	fb_blank(fbi, FB_BLANK_UNBLANK);
-	fbi->flags &= ~FBINFO_MISC_USEREVENT;
-	unlock_fb_info(fbi);
-	console_unlock();
-}
-static DECLARE_DELAYED_WORK(nvt_cycle_work, nvt_boot_display_cycle);
-#endif
-
 #if defined(CONFIG_FB)
 static int fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
@@ -1834,12 +1702,6 @@ static int fb_notifier_callback(struct notifier_block *self, unsigned long event
 		blank = evdata->data;
 		if (*blank == FB_BLANK_UNBLANK) {
 			nvt_ts_resume(&ts->client->dev);
-#ifdef CONFIG_TOUCHSCREEN_NVT_BOOT_DISPLAY_CYCLE
-			/* userspace owns the display now; cycle it once shortly */
-			if (!nvt_cycle_done)
-				mod_delayed_work(system_wq, &nvt_cycle_work,
-						 msecs_to_jiffies(8000));
-#endif
 		}
 	}
 
@@ -1871,29 +1733,10 @@ static void nvt_ts_late_resume(struct early_suspend *h)
 }
 #endif
 
-#if WAKEUP_GESTURE && defined(CONFIG_PM_SLEEP)
-/*
- * System sleep only: the touch IC keeps its mode (gesture or sleep, set by
- * the FB notifier). These just tell nvt_ts_work_func() when the I2C bus is
- * usable again.
- */
-static int nvt_ts_pm_suspend(struct device *dev)
-{
-	reinit_completion(&ts->dev_pm_resume);
-	WRITE_ONCE(ts->dev_pm_suspend, true);
-	return 0;
-}
-
-static int nvt_ts_pm_resume(struct device *dev)
-{
-	WRITE_ONCE(ts->dev_pm_suspend, false);
-	complete_all(&ts->dev_pm_resume);
-	return 0;
-}
-
+#if 0
 static const struct dev_pm_ops nvt_ts_dev_pm_ops = {
-	.suspend = nvt_ts_pm_suspend,
-	.resume  = nvt_ts_pm_resume,
+	.suspend = nvt_ts_suspend,
+	.resume  = nvt_ts_resume,
 };
 #endif
 
@@ -1925,8 +1768,10 @@ static struct i2c_driver nvt_i2c_driver = {
 	.driver = {
 		.name	= NVT_I2C_NAME,
 		.owner	= THIS_MODULE,
-#if WAKEUP_GESTURE && defined(CONFIG_PM_SLEEP)
+#if 0
+#ifdef CONFIG_PM
 		.pm = &nvt_ts_dev_pm_ops,
+#endif
 #endif
 #ifdef CONFIG_OF
 		.of_match_table = nvt_match_table,
