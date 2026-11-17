@@ -182,6 +182,11 @@ static unsigned int _adjust_pwrlevel(struct kgsl_pwrctrl *pwr, int level,
 	min_pwrlevel = max_t(unsigned int, min_pwrlevel,
 					pwr->thermal_pwrlevel);
 
+	/* ADPF GPU capacity floor; thermal and max limits still win */
+	if (pwr->adpf_pwrlevel < min_pwrlevel)
+		min_pwrlevel = max_t(unsigned int, pwr->adpf_pwrlevel,
+					max_pwrlevel);
+
 	switch (pwrc->type) {
 	case KGSL_CONSTRAINT_PWRLEVEL: {
 		switch (pwrc->sub_type) {
@@ -1614,6 +1619,86 @@ static DEVICE_ATTR_RO(clock_mhz);
 static DEVICE_ATTR_RO(freq_table_mhz);
 static DEVICE_ATTR_RW(pwrscale);
 
+/*
+ * ADPF GPU capacity node for the Pixel power HAL (libperfmgr GpuCapacityNode,
+ * "GpuSysfsPath"): it reads cur_freq (kHz) and writes capacity_headroom, the
+ * extra GPU cycles per frame a late session needs (0 = no request). Turn it
+ * into a floor: the lowest power level that delivers cur_freq + headroom per
+ * 60 Hz frame. Thermal and max_pwrlevel limits still apply.
+ */
+#define KGSL_ADPF_FRAMES_PER_SEC 60
+
+static ssize_t adpf_cur_freq_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n",
+		pwr->pwrlevels[pwr->active_pwrlevel].gpu_freq / 1000);
+}
+
+static ssize_t adpf_capacity_headroom_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n",
+		pwr->adpf_pwrlevel < pwr->num_pwrlevels - 1 ?
+		pwr->pwrlevels[pwr->adpf_pwrlevel].gpu_freq / 1000 : 0);
+}
+
+static ssize_t adpf_capacity_headroom_store(struct device *dev,
+				struct device_attribute *attr, const char *buf,
+				size_t count)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	unsigned int cycles = 0, level;
+	u64 want;
+	int ret;
+
+	ret = kgsl_sysfs_store(buf, &cycles);
+	if (ret)
+		return ret;
+
+	mutex_lock(&device->mutex);
+	level = pwr->num_pwrlevels - 1;
+	if (cycles) {
+		want = (u64)pwr->pwrlevels[pwr->active_pwrlevel].gpu_freq +
+			(u64)cycles * KGSL_ADPF_FRAMES_PER_SEC;
+		/* pwrlevels run from the fastest (0) to the slowest */
+		for (level = 0; level < pwr->num_pwrlevels - 1; level++)
+			if (pwr->pwrlevels[level + 1].gpu_freq < want)
+				break;
+	}
+	if (level != pwr->adpf_pwrlevel) {
+		pwr->adpf_pwrlevel = level;
+		kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
+	}
+	mutex_unlock(&device->mutex);
+
+	return count;
+}
+
+static struct device_attribute dev_attr_adpf_cur_freq =
+	__ATTR(cur_freq, 0444, adpf_cur_freq_show, NULL);
+static struct device_attribute dev_attr_adpf_capacity_headroom =
+	__ATTR(capacity_headroom, 0664, adpf_capacity_headroom_show,
+		adpf_capacity_headroom_store);
+
+static struct attribute *adpf_attrs[] = {
+	&dev_attr_adpf_cur_freq.attr,
+	&dev_attr_adpf_capacity_headroom.attr,
+	NULL,
+};
+
+static const struct attribute_group adpf_attr_group = {
+	.name = "adpf",
+	.attrs = adpf_attrs,
+};
+
 static const struct attribute *pwrctrl_attr_list[] = {
 	&dev_attr_gpuclk.attr,
 	&dev_attr_max_gpuclk.attr,
@@ -1668,6 +1753,11 @@ int kgsl_pwrctrl_init_sysfs(struct kgsl_device *device)
 	if (ret)
 		return ret;
 
+	ret = sysfs_create_group(&device->dev->kobj, &adpf_attr_group);
+	if (ret)
+		dev_err(device->dev, "failed to create the adpf group: %d\n",
+			ret);
+
 	device->gpu_sysfs_kobj = kobject_create_and_add("gpu", kernel_kobj);
 	if (IS_ERR_OR_NULL(device->gpu_sysfs_kobj))
 		return (device->gpu_sysfs_kobj == NULL) ?
@@ -1683,6 +1773,7 @@ int kgsl_pwrctrl_init_sysfs(struct kgsl_device *device)
 
 void kgsl_pwrctrl_uninit_sysfs(struct kgsl_device *device)
 {
+	sysfs_remove_group(&device->dev->kobj, &adpf_attr_group);
 	sysfs_remove_files(&device->dev->kobj, pwrctrl_attr_list);
 }
 
@@ -2290,6 +2381,7 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 
 	pwr->max_pwrlevel = 0;
 	pwr->min_pwrlevel = pwr->num_pwrlevels - 2;
+	pwr->adpf_pwrlevel = pwr->num_pwrlevels - 1;
 	pwr->thermal_pwrlevel = 0;
 	pwr->thermal_pwrlevel_floor = pwr->min_pwrlevel;
 

@@ -203,6 +203,7 @@ struct kgsl_pwrctrl {
 	unsigned int wakeup_maxpwrlevel;
 	unsigned int max_pwrlevel;
 	unsigned int min_pwrlevel;
+	unsigned int adpf_pwrlevel;
 	unsigned int num_pwrlevels;
 	unsigned int throttle_mask;
 	unsigned long interval_timeout;
