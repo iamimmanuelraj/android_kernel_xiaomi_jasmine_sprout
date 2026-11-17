@@ -923,6 +923,9 @@ struct task_struct {
 	int				nr_cpus_allowed;
 	cpumask_t			cpus_allowed;
 	cpumask_t			cpus_requested;
+	/* cpus_allowed before select_fallback_rq() widened it, restored on wakeup */
+	cpumask_t			cpus_fallback_saved;
+	bool				cpus_fallback;
 
 #ifdef CONFIG_PREEMPT_RCU
 	int				rcu_read_lock_nesting;

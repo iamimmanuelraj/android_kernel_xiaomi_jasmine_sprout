@@ -1797,6 +1797,9 @@ static int __set_cpus_allowed_ptr(struct task_struct *p,
 		goto out;
 	}
 
+	/* An explicit affinity change replaces any mask saved by the fallback */
+	p->cpus_fallback = false;
+
 	if (cpumask_equal(&p->cpus_allowed, new_mask))
 		goto out;
 
@@ -2180,6 +2183,39 @@ EXPORT_SYMBOL_GPL(kick_process);
  * select_task_rq() below may allow selection of !active CPUs in order
  * to satisfy the above rules.
  */
+/*
+ * When none of a task's allowed CPUs can be used (for example every CPU in
+ * the mask is isolated), select_fallback_rq() widens cpus_allowed to the
+ * cpuset and then to all possible CPUs, and nothing narrows it again. A task
+ * pinned to one cluster then stays unpinned after the cluster comes back.
+ * Remember the mask of user tasks before it is widened, and put it back at a
+ * later wakeup once one of its CPUs is usable again. Any explicit affinity
+ * change (sched_setaffinity, cpuset) drops the saved mask.
+ *
+ * Both run with p->pi_lock held, like the widening itself.
+ */
+static void save_fallback_affinity(struct task_struct *p)
+{
+	if (!p->mm || p->cpus_fallback || is_per_cpu_kthread(p))
+		return;
+	cpumask_copy(&p->cpus_fallback_saved, &p->cpus_allowed);
+	p->cpus_fallback = true;
+}
+
+/* Called from try_to_wake_up(): @p is neither queued nor running. */
+static void restore_fallback_affinity(struct task_struct *p)
+{
+	cpumask_t usable;
+
+	if (likely(!p->cpus_fallback))
+		return;
+	cpumask_andnot(&usable, cpu_active_mask, cpu_isolated_mask);
+	if (!cpumask_intersects(&p->cpus_fallback_saved, &usable))
+		return;
+	p->cpus_fallback = false;
+	do_set_cpus_allowed(p, &p->cpus_fallback_saved);
+}
+
 static int select_fallback_rq(int cpu, struct task_struct *p, bool allow_iso)
 {
 	int nid = cpu_to_node(cpu);
@@ -2237,6 +2273,8 @@ static int select_fallback_rq(int cpu, struct task_struct *p, bool allow_iso)
 		}
 
 		/* No more Mr. Nice Guy. */
+		if (state == cpuset)
+			save_fallback_affinity(p);
 		switch (state) {
 		case cpuset:
 			if (IS_ENABLED(CONFIG_CPUSETS)) {
@@ -2836,6 +2874,7 @@ try_to_wake_up(struct task_struct *p, unsigned int state, int wake_flags,
 		atomic_dec(&task_rq(p)->nr_iowait);
 	}
 
+	restore_fallback_affinity(p);
 	cpu = select_task_rq(p, p->wake_cpu, SD_BALANCE_WAKE, wake_flags,
 			     sibling_count_hint);
 	if (task_cpu(p) != cpu) {
