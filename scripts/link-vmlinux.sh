@@ -191,9 +191,21 @@ gen_btf()
 		return 1
 	fi
 
+	# This kernel's BTF knows the kinds up to DATASEC: keep newer pahole
+	# from emitting DECL_TAG/TYPE_TAG (v1.23+) and ENUM64 (v1.24+), which
+	# btf_parse_vmlinux() and resolve_btfids would reject (FLOAT is only
+	# emitted with --btf_gen_floats).
+	local extra_paholeopt=
+	if [ "${pahole_ver}" -ge "123" ]; then
+		extra_paholeopt="${extra_paholeopt} --skip_encoding_btf_decl_tag --skip_encoding_btf_type_tag"
+	fi
+	if [ "${pahole_ver}" -ge "124" ]; then
+		extra_paholeopt="${extra_paholeopt} --skip_encoding_btf_enum64"
+	fi
+
 	info "BTF" ${2}
 	vmlinux_link ${1}
-	LLVM_OBJCOPY=${OBJCOPY} ${PAHOLE} -J ${1}
+	LLVM_OBJCOPY=${OBJCOPY} ${PAHOLE} -J ${extra_paholeopt} ${1}
 
 	# Create ${2} which contains just .BTF section but no symbols. Add
 	# SHF_ALLOC because .BTF will be part of the vmlinux image. --strip-all
