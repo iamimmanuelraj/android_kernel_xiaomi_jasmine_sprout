@@ -270,6 +270,7 @@ static ssize_t audio_headset_drp_wait_ms_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(audio_headset_drp_wait_ms);
 
+#ifdef CONFIG_QPNP_SMB2_DEBUG
 /* write anything: dump the charger, FG and RRADC registers to the log */
 static ssize_t regdump_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
@@ -284,12 +285,15 @@ static ssize_t regdump_store(struct device *dev,
 	return count;
 }
 static DEVICE_ATTR_WO(regdump);
+#endif
 
 static struct attribute *smb2_attrs[] = {
 	&dev_attr_weak_chg_icl_ua.attr,
 	&dev_attr_try_sink_enabled.attr,
 	&dev_attr_audio_headset_drp_wait_ms.attr,
+#ifdef CONFIG_QPNP_SMB2_DEBUG
 	&dev_attr_regdump.attr,
+#endif
 	NULL,
 };
 ATTRIBUTE_GROUPS(smb2);

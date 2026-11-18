@@ -2070,6 +2070,9 @@ static void smblib_chg_disable_check_work(struct work_struct *work)
 
 static void smblib_chg_disable_seen(struct smb_charger *chg, bool disabled)
 {
+	if (!IS_ENABLED(CONFIG_QPNP_SMB2_DEBUG))
+		return;
+
 	if (!disabled) {
 		chg->chg_disable_dumped = false;
 		return;

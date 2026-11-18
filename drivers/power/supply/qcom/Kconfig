@@ -15,6 +15,16 @@ config QPNP_SMB2
           VBUS and VCONN regulators are registered for supporting OTG,
           and powered Type-C cables respectively.
 
+config QPNP_SMB2_DEBUG
+	bool "SMB2 charger register dump"
+	depends on QPNP_SMB2
+	help
+	  Log the charger, FG and RRADC registers (tag smb2-regdump) when
+	  the charger stays in DISABLE_CHARGE with USB online and no vote
+	  explains it, and add a write-only "regdump" attribute to the
+	  charger device that dumps them on demand. Only for debugging
+	  charger problems; say N for releases.
+
 config QPNP_SMB5
 	tristate "SMB5 Battery Charger"
 	depends on MFD_SPMI_PMIC
