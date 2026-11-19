@@ -189,6 +189,7 @@
 #define FG_RR_CONV_CONT_CBK_TIME_MIN_MS	10
 #define FG_RR_CONV_MAX_RETRY_CNT		50
 #define FG_RR_CONV_STALLED_RETRY_CNT		4
+#define FG_RR_CONV_BATT_ID_RETRY_CNT		10
 #define FG_RR_CONV_RESET_RETRY_CNT		10
 #define FG_RR_FG_RESET_INTERVAL_MS		60000
 /*
@@ -841,6 +842,16 @@ static int rradc_check_status_ready_with_retry(struct rradc_chip *chip,
 	 */
 	max_retry = chip->stalled ? FG_RR_CONV_STALLED_RETRY_CNT :
 				FG_RR_CONV_MAX_RETRY_CNT;
+
+	/*
+	 * The first BATT_ID read is the one that hits a hang at boot, and
+	 * waiting the full 2.5 s there only delays coldboot before the FG
+	 * reset recovers the RRADC and the batt-ID re-measure runs. Give
+	 * BATT_ID 500 ms (mainline qcom-spmi-rradc waits 250 ms for any
+	 * channel). A slow conversion then costs one extra FG reset.
+	 */
+	if (prop->channel == RR_ADC_BATT_ID && !chip->stalled)
+		max_retry = FG_RR_CONV_BATT_ID_RETRY_CNT;
 
 	switch (prop->channel) {
 	case RR_ADC_BATT_ID:
