@@ -1684,6 +1684,25 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 
 #if defined(CONFIG_FB)
+/*
+ * The panel ESD recovery blanks and unblanks the display without suspending
+ * the touch side (see ESD_TE_status below), but its panel reset also resets
+ * the touch part of this TDDI chip. The normal resume then returns early
+ * ("Touch is already resume") and the chip is never brought up again, so
+ * touch stays dead until a reboot. Re-run the touch reset + firmware check
+ * after every ESD recovery.
+ */
+static bool nvt_esd_reinit;
+
+static void nvt_ts_esd_reinit(void)
+{
+	mutex_lock(&ts->lock);
+	NVT_LOG("re-init after a panel ESD recovery\n");
+	nvt_bootloader_reset();
+	nvt_check_fw_reset_state(RESET_STATE_REK);
+	mutex_unlock(&ts->lock);
+}
+
 static int fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct fb_event *evdata = data;
@@ -1696,12 +1715,18 @@ static int fb_notifier_callback(struct notifier_block *self, unsigned long event
 		if (*blank == FB_BLANK_POWERDOWN) {
 		    if (ESD_TE_status == false) {
 				nvt_ts_suspend(&ts->client->dev);
+			} else {
+				nvt_esd_reinit = true;
 			}
 		}
 	} else if (evdata && evdata->data && event == FB_EVENT_BLANK) {
 		blank = evdata->data;
 		if (*blank == FB_BLANK_UNBLANK) {
-			nvt_ts_resume(&ts->client->dev);
+			if (nvt_esd_reinit && bTouchIsAwake)
+				nvt_ts_esd_reinit();
+			else
+				nvt_ts_resume(&ts->client->dev);
+			nvt_esd_reinit = false;
 		}
 	}
 

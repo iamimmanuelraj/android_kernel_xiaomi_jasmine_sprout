@@ -264,6 +264,25 @@ EXPORT_SYMBOL(msm_dss_config_vreg_opt_mode);
 
 #ifdef CONFIG_MACH_LONGCHEER
 extern bool ESD_TE_status;
+
+/*
+ * Panel rails that gesture mode (DT2W) keeps on through suspend. An ESD
+ * recovery must power-cycle them anyway, or a hung panel never recovers
+ * (it only gets reset pulses). esd_cut_rails records which rails the
+ * recovery switched off, so they are switched on again exactly once.
+ */
+static unsigned int esd_cut_rails;
+
+static int esd_rail_bit(const char *name)
+{
+	if (!strcmp(name, "lab"))
+		return BIT(0);
+	if (!strcmp(name, "ibb"))
+		return BIT(1);
+	if (!strcmp(name, "wqhd-vddio"))
+		return BIT(2);
+	return 0;
+}
 #endif
 
 int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
@@ -274,6 +293,15 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 	if (enable) {
 		for (i = 0; i < num_vreg; i++) {
 #ifdef CONFIG_MACH_LONGCHEER
+			int rail = esd_rail_bit(in_vreg[i].vreg_name);
+
+			if (rail && (esd_cut_rails & rail)) {
+				/* cut by an ESD recovery: power it up again */
+				esd_cut_rails &= ~rail;
+				pr_info("panel esd recovery: '%s' back on\n",
+					in_vreg[i].vreg_name);
+				goto esd_rail_enable;
+			}
 			/* vddio lab ibb continus supply */
 #ifdef CONFIG_MACH_XIAOMI_LAVENDER
 			if(enable_gesture_mode || synaptics_gesture_enable_flag) {
@@ -292,6 +320,7 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 					continue;
 				}
 			}
+esd_rail_enable:
 #endif
 			rc = PTR_RET(in_vreg[i].vreg);
 			if (rc) {
@@ -326,11 +355,22 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 	} else {
 		for (i = num_vreg-1; i >= 0; i--) {
 #ifdef CONFIG_MACH_LONGCHEER
-			if(ESD_TE_status){
-				printk(KERN_ERR "panel esd check recovery \n");
-				if((strcmp(in_vreg[i].vreg_name,"wqhd-vddio")==0) ) {
-						printk(KERN_ERR "panel '%s' power continus supply\n",in_vreg[i].vreg_name);
-						continue;
+			int rail = esd_rail_bit(in_vreg[i].vreg_name);
+
+			/*
+			 * Already cut by an ESD recovery and not on again yet:
+			 * never disable twice (the off and on paths of the
+			 * recovery both get here).
+			 */
+			if (rail && (esd_cut_rails & rail))
+				continue;
+			if (ESD_TE_status) {
+				if (rail) {
+					/* real power cycle of the hung panel, also in gesture mode */
+					esd_cut_rails |= rail;
+					pr_info("panel esd recovery: cutting '%s'\n",
+						in_vreg[i].vreg_name);
+					goto esd_rail_disable;
 				}
 			}
 			/* vddio lab ibb continus supply */
@@ -351,6 +391,7 @@ int msm_dss_enable_vreg(struct dss_vreg *in_vreg, int num_vreg, int enable)
 					continue;
 				}
 			}
+esd_rail_disable:
 #endif
 			if (in_vreg[i].pre_off_sleep)
 				usleep_range(in_vreg[i].pre_off_sleep * 1000,

@@ -664,7 +664,10 @@ keep_lcd_and_tp_reset:
 #elif defined(CONFIG_MACH_XIAOMI_TULIP)
 		printk(KERN_ERR "[lcd][tp][gesture] keep lcd_reset and tp_reset gpio to high.\n");
 #elif defined(CONFIG_MACH_XIAOMI_WAYNE)
-		if(enable_gesture_mode)
+		if (ESD_TE_status)
+			/* ESD recovery power-cycles the rails: reset low too */
+			gpio_set_value((ctrl_pdata->rst_gpio), 0);
+		else if (enable_gesture_mode)
 			printk("gesture mode keep reset gpio to high.\n");
 #elif defined(CONFIG_MACH_XIAOMI_WHYRED)
 		if(enable_gesture_mode || synaptics_gesture_func_on)
